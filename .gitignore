@@ -13,5 +13,5 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 
-# Claude Code notes (local only)
+# Claude Code notes
 CLAUDE.md

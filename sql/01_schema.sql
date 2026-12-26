@@ -29,8 +29,7 @@ CREATE TABLE IF NOT EXISTS dim_instrument (
     expiry_date      DATE,                                -- NULL for stocks
     strike_price     NUMERIC(12,2),                       -- NULL for stocks and futures
     option_type      CHAR(2),                             -- CE / PE, NULL otherwise
-    isin             TEXT,                                -- stocks only
-    lot_size         INTEGER,                             -- contract size (new-format files only)
+    isin             TEXT,                                -- stocks only; the latest one (splits change it)
 
     CONSTRAINT chk_instrument_type
         CHECK (instrument_type IN ('EQ', 'FUTIDX', 'FUTSTK', 'OPTIDX', 'OPTSTK')),
@@ -73,6 +72,7 @@ CREATE TABLE IF NOT EXISTS fact_fno_daily (
     change_in_oi      BIGINT,
     volume            BIGINT,
     turnover          NUMERIC(20,2),
+    lot_size          INTEGER,                            -- units per contract that day; new format only
     PRIMARY KEY (trade_date, instrument_id)
 );
 

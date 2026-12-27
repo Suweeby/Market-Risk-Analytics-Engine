@@ -182,3 +182,57 @@ def test_an_action_without_a_factor_changes_nothing(adjusted):
     prices = adjusted({"ABC": ("INE111A01011", {"2024-01-01": 100, "2024-01-02": 90})},
                       ("ABC", "2024-01-02", "rights", None))
     assert prices[("ABC", "2024-01-01")] == 100
+
+
+# ---------- 08_daily_returns.sql ----------
+
+@pytest.fixture
+def returns(cursor, adjusted):
+    """Same input as adjusted; reads v_daily_return back. Every day used is a trading day."""
+    create_views(cursor, "08_daily_returns.sql")
+
+    def add(stocks: dict, *listed) -> dict[tuple[str, str], dict]:
+        adjusted(stocks, *listed)
+        cursor.execute("UPDATE dim_date SET is_trading_day = TRUE WHERE trade_date IN (SELECT trade_date FROM fact_eq_daily)")
+        cursor.execute("SELECT * FROM v_daily_return")
+        names = [column[0] for column in cursor.description]
+        rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+        return {(row["current_symbol"], str(row["trade_date"])): row for row in rows}
+
+    return add
+
+
+EVERY_DAY = ("INE999A01011", {"2024-10-25": 10, "2024-10-28": 10, "2024-10-29": 10})     # keeps the calendar full
+
+
+def test_a_return_compares_with_the_trading_day_before(returns):
+    days = returns({"ABC": ("INE111A01011", {"2024-10-25": 100, "2024-10-28": 110})})       # Friday, Monday
+    assert float(days[("ABC", "2024-10-28")]["simple_return"]) == pytest.approx(0.1)
+    assert float(days[("ABC", "2024-10-28")]["log_return"]) == pytest.approx(0.0953102)     # ln(1.1)
+    assert days[("ABC", "2024-10-25")]["simple_return"] is None
+    assert days[("ABC", "2024-10-25")]["why_no_return"] == "first day"
+
+
+def test_a_bonus_is_not_a_crash(returns):
+    days = returns({"RELIANCE": ("INE002A01018", {"2024-10-25": 2655.70, "2024-10-28": 1334.35})},
+                   ("RELIANCE", "2024-10-28", "bonus", 0.5))
+    assert float(days[("RELIANCE", "2024-10-28")]["simple_return"]) == pytest.approx(0.004895, abs=1e-6)
+
+
+def test_a_change_over_several_days_is_not_a_daily_return(returns):
+    days = returns({"ALL": EVERY_DAY, "ABC": ("INE111A01011", {"2024-10-25": 100, "2024-10-29": 150})})
+    row = days[("ABC", "2024-10-29")]
+    assert (row["simple_return"], row["log_return"], row["why_no_return"]) == (None, None, "gap")
+
+
+def test_only_the_day_of_a_rights_issue_is_left_out(returns):
+    days = returns({"ABC": ("INE111A01011", {"2024-10-25": 100, "2024-10-28": 80, "2024-10-29": 88})},
+                   ("ABC", "2024-10-28", "rights", None))
+    assert days[("ABC", "2024-10-28")]["simple_return"] is None
+    assert days[("ABC", "2024-10-28")]["why_no_return"] == "not adjusted"
+    assert float(days[("ABC", "2024-10-29")]["simple_return"]) == pytest.approx(0.1)
+
+
+def test_a_rename_does_not_break_the_chain(returns):
+    days = returns({"ZOMATO": ("INE758T01015", {"2025-04-08": 200}), "ETERNAL": ("INE758T01015", {"2025-04-09": 210})})
+    assert float(days[("ETERNAL", "2025-04-09")]["simple_return"]) == pytest.approx(0.05)

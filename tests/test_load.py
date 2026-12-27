@@ -1,52 +1,18 @@
 """Tests for the loader, run against your real Postgres server but not your real tables.
 
-Each test builds the tables from sql/ in a temporary schema, inside a transaction
-that is always rolled back, so nothing is left behind. Without a database they are skipped.
+The cursor fixture (conftest.py) gives each test its own empty tables and undoes everything.
 
 Run from the project root:  python -m pytest
 """
 from datetime import date
-from pathlib import Path
 
-import pandas as pd
 import psycopg2
 import pytest
-from sqlalchemy.exc import OperationalError
 
-from src.db import get_engine
+from conftest import finish
 from src.ingest import load, parse
 
 DAY_1, DAY_2 = date(2024, 12, 26), date(2024, 12, 27)
-
-
-@pytest.fixture
-def cursor():
-    try:
-        connection = get_engine().raw_connection()
-    except (OperationalError, TypeError):       # TypeError: no .env, so no port number
-        pytest.skip("Postgres is not available")
-    try:
-        with connection.cursor() as cur:
-            cur.execute("CREATE SCHEMA riskdesk_pytest")
-            cur.execute("SET LOCAL search_path TO riskdesk_pytest")     # hides the real tables
-            for name in ("01_schema.sql", "02_dim_date.sql"):
-                cur.execute(Path("sql", name).read_text(encoding="utf-8"))
-            yield cur
-    finally:
-        connection.rollback()
-        connection.close()
-
-
-def finish(rows: list[dict], columns: list[str]) -> pd.DataFrame:
-    """Build a table with the same columns and types as parse_file returns."""
-    df = pd.DataFrame(rows).reindex(columns=columns)
-    for column in ("trade_date", "expiry_date"):
-        df[column] = pd.to_datetime(df[column])
-    for column in df.columns.intersection(parse.WHOLE_NUMBERS):
-        df[column] = df[column].astype("Int64")
-    for column in df.columns.intersection(parse.DECIMALS):
-        df[column] = df[column].astype("float64")
-    return df
 
 
 def stocks(day, isin="INE081A01012", close=100.0):

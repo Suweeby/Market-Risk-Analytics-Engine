@@ -3,7 +3,10 @@
 Run from the project root:  python -m pytest tests/test_analytics.py
 """
 import re
+from datetime import date, timedelta
+from math import log, sqrt
 from pathlib import Path
+from statistics import stdev
 
 import pytest
 
@@ -236,3 +239,87 @@ def test_only_the_day_of_a_rights_issue_is_left_out(returns):
 def test_a_rename_does_not_break_the_chain(returns):
     days = returns({"ZOMATO": ("INE758T01015", {"2025-04-08": 200}), "ETERNAL": ("INE758T01015", {"2025-04-09": 210})})
     assert float(days[("ETERNAL", "2025-04-09")]["simple_return"]) == pytest.approx(0.05)
+
+
+# ---------- 09_rolling_risk.sql ----------
+
+@pytest.fixture
+def risk(cursor, returns):
+    """Add stocks as {symbol: list of closes, one per day; None = didn't trade}; read v_rolling_risk back in order."""
+    create_views(cursor, "06_nifty_future.sql")
+    create_views(cursor, "09_rolling_risk.sql")
+
+    def add(stocks: dict, *listed) -> dict[str, list[dict]]:
+        returns({symbol: (f"INE{number}A01011", {str(day_number(i)): close for i, close in enumerate(closes) if close})
+                 for number, (symbol, closes) in enumerate(stocks.items(), start=100)}, *listed)
+        cursor.execute("SELECT * FROM v_rolling_risk ORDER BY trade_date")
+        names = [column[0] for column in cursor.description]
+        found = {}
+        for row in cursor.fetchall():
+            row = dict(zip(names, row))
+            found.setdefault(row["current_symbol"], []).append(row)
+        return found
+
+    return add
+
+
+def day_number(i: int) -> date:
+    return date(2024, 1, 1) + timedelta(days=i)
+
+
+def zigzag(days: int) -> list[float]:
+    """A price that moves up and down by about 1% a day."""
+    return [100 if i % 2 else 101 for i in range(days)]
+
+
+def yearly_volatility(closes: list[float]) -> float:
+    """The same sum done in Python, from the daily log returns."""
+    return stdev(log(after / before) for before, after in zip(closes, closes[1:])) * sqrt(250)
+
+
+def test_volatility_is_the_yearly_standard_deviation_of_the_last_days(risk):
+    closes = [100 + (i * 7) % 11 for i in range(260)]
+    last = risk({"ABC": closes})["ABC"][-1]
+    for column, days in (("vol_20d", 20), ("vol_60d", 60), ("vol_250d", 250)):
+        assert float(last[column]) == pytest.approx(yearly_volatility(closes[-days - 1:]), abs=1e-5)
+
+
+def test_a_crash_leaves_the_window_after_20_days(risk):
+    closes = zigzag(40) + [50 if i % 2 else 50.5 for i in range(25)]        # halves on day 40
+    rows = risk({"ABC": closes})["ABC"]
+    assert rows[39]["vol_20d"] < 0.2
+    assert rows[40]["vol_20d"] > 2 and rows[59]["vol_20d"] > 2      # the crash is one of the last 20 days
+    assert rows[60]["vol_20d"] < 0.2 < rows[60]["vol_60d"]          # only the longer window remembers it
+
+
+def test_no_volatility_from_too_few_days(risk):
+    rows = risk({"ABC": zigzag(20)})["ABC"]
+    assert rows[17]["vol_20d"] is None                  # 17 returns
+    assert rows[18]["vol_20d"] is not None              # 18 returns, 90% of 20
+    assert rows[19]["vol_60d"] is None
+
+
+def test_a_share_back_from_a_long_gap_starts_again(risk):
+    away = zigzag(30) + [None] * 40 + zigzag(20)
+    rows = {row["trade_date"]: row for row in risk({"ALL": zigzag(90), "ABC": away})["ABC"]}
+    assert rows[day_number(29)]["vol_20d"] is not None
+    assert rows[day_number(75)]["vol_20d"] is None      # 5 returns; the old ones are too old to count
+    assert rows[day_number(89)]["vol_20d"] is not None
+
+
+def test_drawdown_is_measured_from_the_highest_close_so_far(risk):
+    rows = risk({"ABC": [100, 120, 90, 110, 130, 117]})["ABC"]
+    assert [float(row["drawdown"]) for row in rows] == pytest.approx([0, 0, -0.25, -0.083333, 0, -0.1])
+    assert [float(row["worst_drawdown"]) for row in rows] == pytest.approx([0, 0, -0.25, -0.25, -0.25, -0.25])
+
+
+def test_a_bonus_is_not_a_drawdown(risk):
+    rows = risk({"ABC": [100, 50, 51]}, ("ABC", str(day_number(1)), "bonus", 0.5))["ABC"]
+    assert [float(row["worst_drawdown"]) for row in rows] == [0, 0, 0]
+
+
+def test_the_nifty_future_is_included(cursor, nifty_future, risk):
+    nifty_future(("2024-02-29", {"2024-01-01": 200, "2024-01-02": 220, "2024-01-03": 198}))
+    rows = risk({"ABC": [100, 101, 102]})["NIFTY FUT"]
+    assert [float(row["drawdown"]) for row in rows] == pytest.approx([0, 0, -0.1])
+    assert {row["security_id"] for row in rows} == {0}

@@ -1,6 +1,6 @@
 # Market Risk Analytics Engine
 
-Daily market risk reporting for a simulated NIFTY equity + F&O portfolio,
+Daily market risk reporting for a simulated portfolio of NIFTY shares, gold and index F&O,
 built on 5 years of NSE data.
 
 > **Educational project, not investment advice.** The portfolio is simulated.
@@ -18,6 +18,20 @@ built on 5 years of NSE data.
 - [ ] Module 7: Risk memo
 
 There is no VaR yet. The limits of the VaR model will be listed here once Module 3 exists.
+
+## The portfolio
+
+A simulated ₹10 crore. The plan is `src/risk/portfolio.csv`, and `src/risk/portfolio.py` turns it into whole shares and lots at the latest prices.
+
+| Part | Holding |
+|---|---|
+| 85% | 15 large NIFTY shares from 9 sectors |
+| 10% | Gold, through the exchange-traded fund GOLDBEES |
+| About 5% | Cash |
+| Hedges | 10 lots of the NIFTY future sold, and 20 lots of a NIFTY put about 5% below the market bought |
+
+The shares were chosen in December 2026 from today's large companies. Companies that shrank or failed since 2021 are missing,
+so past results look better than a real portfolio's would have.
 
 ## The data
 

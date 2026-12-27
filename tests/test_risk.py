@@ -2,8 +2,13 @@
 
 Run from the project root:  python -m pytest tests/test_risk.py
 """
+from datetime import date
+from decimal import Decimal
+
 import pytest
 
+from src.risk import portfolio
+from src.risk.portfolio import Quote, Target
 from test_analytics import create_views
 
 
@@ -100,3 +105,101 @@ def test_a_missing_price_leaves_the_move_empty(nifty_put):
 def test_calls_are_ignored(nifty_put):
     days = nifty_put(FALLING, {(FEBRUARY, 19000): {MONDAY: 100}}, option_type="CE")
     assert days[MONDAY]["strike_price"] is None         # the day is still listed, with nothing chosen
+
+
+# ---------- 12_portfolio.sql and src/risk/portfolio.py ----------
+
+DAY = date(2025, 1, 6)
+PLAN = [Target("ABC", "share", "Banks", Decimal(60)), Target("GOLDBEES", "gold", "Gold", Decimal(30)),
+        Target("NIFTY FUT", "future", "Index hedge", Decimal(-2)), Target("NIFTY PUT", "put", "Index hedge", Decimal(3))]
+QUOTES = {"ABC": Quote(1, Decimal("700.50"), Decimal("700.50"), None),
+          "GOLDBEES": Quote(2, Decimal(100), Decimal(100), None),
+          "NIFTY FUT": Quote(3, Decimal(20000), Decimal(20000), 50),
+          "NIFTY PUT": Quote(4, Decimal(100), Decimal(20000), 50)}
+
+
+def positions_by_name(**changes) -> dict[str, portfolio.Position]:
+    details = dict(plan=PLAN, quotes=QUOTES, as_of=DAY, capital=Decimal(1_000_000)) | changes
+    return {p.holding: p for p in portfolio.build_positions(**details)}
+
+
+def test_shares_are_whole_and_never_cost_more_than_planned():
+    share = positions_by_name()["ABC"]
+    assert share.quantity == 856                                # 600,000 / 700.50 = 856.5
+    assert share.value == share.exposure == Decimal("599628.00")
+
+
+def test_a_sold_future_is_worth_nothing_but_gains_when_nifty_falls():
+    future = positions_by_name()["NIFTY FUT"]
+    assert (future.quantity, future.value) == (-100, 0)         # 2 lots of 50, sold
+    assert future.exposure * Decimal("-0.01") == 20_000         # NIFTY falls 200 points x 100 units
+
+
+def test_a_puts_exposure_turns_its_daily_move_into_rupees():
+    put = positions_by_name()["NIFTY PUT"]
+    assert (put.quantity, put.value) == (150, 15_000)           # what we paid
+    daily_move = Decimal(400) / 20000                           # v_nifty_put: the put went from 100 to 500
+    assert put.exposure * daily_move == 150 * 400
+
+
+def test_everything_adds_up_to_the_capital():
+    positions = positions_by_name()
+    assert sum(p.value for p in positions.values()) == 1_000_000
+    assert positions["CASH"].value == 1_000_000 - Decimal("599628.00") - 300_000 - 15_000
+    assert positions["CASH"].exposure == 0
+
+
+@pytest.mark.parametrize("changes, message", [
+    (dict(quotes={k: v for k, v in QUOTES.items() if k != "ABC"}), "ABC has no price"),
+    (dict(quotes=QUOTES | {"NIFTY FUT": Quote(3, Decimal(20000), Decimal(20000), None)}), "no lot size"),
+    (dict(plan=PLAN + [Target("NIFTY PUT", "put", "Index hedge", Decimal(100))]), "more than"),
+])
+def test_an_impossible_portfolio_is_refused(changes, message):
+    with pytest.raises(ValueError, match=message):
+        positions_by_name(**changes)
+
+
+@pytest.mark.parametrize("lines, message", [
+    (["ABC,share,Banks,60", "XYZ,share,IT,41"], "more than 100"),
+    (["ABC,share,Banks,10", "ABC,share,Banks,10"], "Listed twice"),
+    (["ABC,shares,Banks,10"], "unknown kind"),
+    (["ABC,share,Banks,-5"], "above 0"),
+    (["NIFTY FUT,future,Index hedge,1.5"], "whole number"),
+])
+def test_a_plan_with_a_mistake_is_refused(tmp_path, lines, message):
+    path = tmp_path / "plan.csv"
+    path.write_text("\n".join(["holding,kind,sector,target", *lines]), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        portfolio.read_plan(path)
+
+
+def test_the_real_plan_is_the_one_agreed():
+    plan = portfolio.read_plan()
+    assert sum(t.target for t in plan if t.kind == "share") == 85
+    assert {t.holding: t.target for t in plan if t.kind != "share"} == {"GOLDBEES": 10, "NIFTY FUT": -10, "NIFTY PUT": 20}
+
+
+def test_prices_come_from_the_newest_day_and_saving_twice_changes_nothing(cursor, nifty_put):
+    for name in ("05_security_links.sql", "12_portfolio.sql"):
+        create_views(cursor, name)
+    nifty_put(FALLING, {(FEBRUARY, 19000): {MONDAY: 100}, (FEBRUARY, 18100): {TUESDAY: 120}})
+    cursor.execute("UPDATE fact_fno_daily SET lot_size = CASE WHEN trade_date = %s THEN 25 ELSE 50 END", (MONDAY,))
+    for symbol, isin, closes in [("OLD", "INE222A01011", {MONDAY: 10}), ("ABC", "INE222A01011", {TUESDAY: 700.50}),  # renamed
+                                 ("GOLDBEES", "INF204KB17I5", {MONDAY: 90, TUESDAY: 100})]:
+        cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES (%s, 'EQ', %s) "
+                       "RETURNING instrument_id", (symbol, isin))
+        instrument_id = cursor.fetchone()[0]
+        for day, close in closes.items():
+            cursor.execute("INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price) VALUES (%s, %s, %s)",
+                           (day, instrument_id, close))
+
+    as_of, quotes = portfolio.read_quotes(cursor, PLAN)
+    assert str(as_of) == TUESDAY
+    assert {name: (q.price, q.moves_with, q.lot_size) for name, q in quotes.items()} == {
+        "ABC": (Decimal("700.50"), Decimal("700.50"), None), "GOLDBEES": (100, 100, None),
+        "NIFTY FUT": (19000, 19000, 50), "NIFTY PUT": (120, 19000, 50)}
+
+    positions = portfolio.build_positions(PLAN, quotes, as_of)
+    assert portfolio.replace_table(cursor, positions) == portfolio.replace_table(cursor, positions) == 5
+    cursor.execute("SELECT sum(value), count(*) FILTER (WHERE instrument_id IS NULL) FROM portfolio_position")
+    assert cursor.fetchone() == (portfolio.CAPITAL, 1)

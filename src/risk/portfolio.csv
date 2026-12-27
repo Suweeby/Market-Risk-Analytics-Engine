@@ -1,0 +1,19 @@
+holding,kind,sector,target
+HDFCBANK,share,Banks,10
+RELIANCE,share,Energy,9
+ICICIBANK,share,Banks,8
+INFY,share,IT,6
+BHARTIARTL,share,Telecom,6
+LT,share,Construction,6
+ITC,share,Consumer goods,5
+SBIN,share,Banks,5
+TCS,share,IT,5
+SUNPHARMA,share,Pharma,5
+MARUTI,share,Autos,4
+M&M,share,Autos,4
+HINDUNILVR,share,Consumer goods,4
+NTPC,share,Power,4
+TITAN,share,Consumer goods,4
+GOLDBEES,gold,Gold,10
+NIFTY FUT,future,Index hedge,-10
+NIFTY PUT,put,Index hedge,20

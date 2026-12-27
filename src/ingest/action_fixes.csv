@@ -1,0 +1,38 @@
+symbol,ex_date,kind,factor,reason
+360ONE,2023-03-02,split,0.5,Not in NSE's list. The company announced a bonus and a split for this day; ISIN changed and the price fell to 25%, which fits half times half
+360ONE,2023-03-02,bonus,0.5,The bonus half of the line above
+AGIIL,2025-02-07,split,0.5,Not in NSE's list. Face value 10 to 5 in the same report
+AUTOIETF,2024-03-01,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+CCAVENUE,2026-10-19,split,10,Consolidation not in NSE's list. Face value 1 to 10 in the same report
+DAVANGERE,2024-05-31,split,0.1,Not in NSE's list. Face value 10 to 1 in the same report
+DOLPHIN,2024-01-29,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+ESSENTIA,2024-01-11,bonus,0.5,Not in NSE's list. Marked XB (ex-bonus) in the same report; the company announced 1:1
+HDFCLOWVOL,2023-10-20,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCMID150,2023-10-20,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCMOMENT,2023-10-20,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCNEXT50,2023-10-20,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCNIF100,2023-10-20,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCNIFBAN,2024-02-02,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+HDFCNIFIT,2024-02-02,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCPVTBAN,2024-02-02,split,0.1,NSE's text is cut off after TO. ISIN changed that day and the price fell to 10%
+HDFCSENSEX,2024-02-02,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+KAMOPAINTS,2023-08-01,bonus,0.5,Not in NSE's list. Marked XB (ex-bonus) in the same report; one new share allotted per share held
+KAMOPAINTS,2024-06-14,split,0.2,Not in NSE's list. Face value 5 to 1 in the same report
+KRITIKA,2022-08-29,split,,Listed for this day but the price only moved a day later
+KRITIKA,2022-08-30,split,0.2,The split above. ISIN changed on this day
+LOWVOLIETF,2024-03-01,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+MOTISONS,2024-11-08,split,0.1,Not in NSE's list. Face value 10 to 1 in the same report
+NAVKARURB,2025-04-24,bonus,0.4,Not in NSE's list. Share count rose 2.5 times in the same report
+NAVKARURB,2025-05-09,split,0.5,Not in NSE's list. Face value 2 to 1 in the same report
+NINSYS,2023-08-03,bonus,0.5555555556,Not in NSE's list. Marked XB (ex-bonus) in the same report; the company announced 4:5
+NV20IETF,2024-03-01,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+PDSL,2022-08-26,split,0.2,Not in NSE's list. The price fell to 20% and the ISIN changed the next trading day
+PVTBANIETF,2024-03-01,split,0.1,Not in NSE's list. ISIN changed that day and the price fell to 10%
+RPEL,2024-11-29,bonus,0.5,Not in NSE's list. Share count doubled in the same report
+SARVESHWAR,2023-09-05,split,,Postponed: NSE listed it again for 2023-09-15 when the price moved
+SARVESHWAR,2023-09-05,bonus,,Postponed: NSE listed it again for 2023-09-15 when the price moved
+SBGLP,2024-04-18,split,0.1,Not in NSE's list. Face value 10 to 1 in the same report
+SHEKHAWATI,2024-09-10,split,10,Consolidation not in NSE's list. Face value 1 to 10 in the same report
+SHRIRAMFIN,2025-01-10,split,0.2,Not in NSE's list. Face value 10 to 2 in the same report
+VERTOZ,2025-07-11,split,10,Consolidation not in NSE's list. Face value 1 to 10 in the same report
+WEL,2024-11-12,split,0.1,Not in NSE's list. Face value 10 to 1 in the same report

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from src.ingest.actions import Action, replace_table
+
 
 def create_views(cursor, name: str) -> None:
     """Run a SQL file without its backslash lines, which only psql understands."""
@@ -123,3 +125,60 @@ def test_other_index_futures_are_ignored(nifty_future):
     nifty_future(("2025-01-30", {"2025-01-28": 500}), symbol="BANKNIFTY")
     days = nifty_future(JANUARY, FEBRUARY)
     assert float(days["2025-01-28"]["settle_price"]) == 100
+
+
+# ---------- 07_adjusted_prices.sql ----------
+
+@pytest.fixture
+def adjusted(cursor):
+    """Add stocks as {symbol: (isin, {day: close})} and actions; read v_adjusted_price back."""
+    create_views(cursor, "05_security_links.sql")
+    create_views(cursor, "07_adjusted_prices.sql")
+
+    def add(stocks: dict, *listed) -> dict[tuple[str, str], float]:
+        for symbol, (isin, closes) in stocks.items():
+            cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) "
+                           "VALUES (%s, 'EQ', %s) RETURNING instrument_id", (symbol, isin))
+            instrument_id = cursor.fetchone()[0]
+            for day, close in closes.items():
+                cursor.execute("INSERT INTO fact_eq_daily (trade_date, instrument_id, open_price, close_price) "
+                               "VALUES (%s, %s, %s, %s)", (day, instrument_id, close, close))
+        rows = [Action(symbol, day, kind, factor, "test") for symbol, day, kind, factor in listed]
+        assert replace_table(cursor, rows) == replace_table(cursor, rows) == len(rows)      # safe to repeat
+        cursor.execute("SELECT current_symbol, trade_date::text, adj_close, adj_open FROM v_adjusted_price")
+        found = cursor.fetchall()
+        assert len(found) == sum(len(closes) for _, closes in stocks.values()), "rows were lost or doubled"
+        assert all(row[2] == row[3] for row in found)
+        return {(symbol, day): float(close) for symbol, day, close, _ in found}
+
+    return add
+
+
+def test_prices_before_a_bonus_are_halved_and_later_ones_kept(adjusted):
+    prices = adjusted({"RELIANCE": ("INE002A01018", {"2024-10-25": 2655.70, "2024-10-28": 1334.35}),
+                       "TCS": ("INE467B01029", {"2024-10-25": 4000, "2024-10-28": 4100})},
+                      ("RELIANCE", "2024-10-28", "bonus", 0.5))
+    assert prices[("RELIANCE", "2024-10-25")] == pytest.approx(1327.85)
+    assert prices[("RELIANCE", "2024-10-28")] == 1334.35
+    assert prices[("TCS", "2024-10-25")] == 4000            # another company is untouched
+
+
+def test_several_actions_multiply(adjusted):
+    prices = adjusted({"ABC": ("INE111A01011", {"2024-01-01": 1000, "2024-03-01": 110, "2024-06-03": 60})},
+                      ("ABC", "2024-03-01", "split", 0.2), ("ABC", "2024-03-01", "bonus", 0.5),     # same day
+                      ("ABC", "2024-06-03", "bonus", 0.5))
+    assert prices[("ABC", "2024-01-01")] == pytest.approx(50)       # 1000 x 0.2 x 0.5 x 0.5
+    assert prices[("ABC", "2024-03-01")] == pytest.approx(55)       # only the June bonus
+    assert prices[("ABC", "2024-06-03")] == 60
+
+
+def test_an_action_after_a_rename_also_adjusts_the_old_symbol(adjusted):
+    prices = adjusted({"OLD": ("INE222A01011", {"2024-01-01": 100}), "NEW": ("INE222A01029", {"2024-02-01": 20})},
+                      ("NEW", "2024-02-01", "split", 0.2))
+    assert prices[("NEW", "2024-01-01")] == pytest.approx(20)
+
+
+def test_an_action_without_a_factor_changes_nothing(adjusted):
+    prices = adjusted({"ABC": ("INE111A01011", {"2024-01-01": 100, "2024-01-02": 90})},
+                      ("ABC", "2024-01-02", "rights", None))
+    assert prices[("ABC", "2024-01-01")] == 100

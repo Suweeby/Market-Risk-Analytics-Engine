@@ -1,0 +1,224 @@
+"""Read splits, bonuses and demergers from NSE's daily reports and turn each into a factor.
+
+The factor is what older prices are multiplied by: 0.5 for a 1:1 bonus, 0.2 for a
+split from Rs 10 to Rs 2. sql/07_adjusted_prices.sql uses the factors.
+
+  split, bonus   the ratio NSE published
+  demerger       NSE publishes no ratio, so it is estimated: opening price on the
+                 day divided by the close before it
+  rights         stored without a factor: those prices are not adjusted
+
+NSE's list has gaps and mistakes. action_fixes.csv (next to this file) corrects them;
+a line there without a factor removes a listed action.
+
+Run from the project root:
+    python -m src.ingest.actions            (show what was found, changes nothing)
+    python -m src.ingest.actions --load     (replace the table corporate_action)
+"""
+import argparse
+import csv
+import io
+import re
+import zipfile
+from bisect import bisect_left
+from collections import Counter
+from datetime import date, datetime
+from pathlib import Path
+from typing import NamedTuple
+
+from psycopg2.extras import execute_values
+
+from src.db import get_engine
+from src.ingest.download import RAW_DIR
+from src.ingest.parse import describe_file
+
+FIXES_FILE = Path(__file__).with_name("action_fixes.csv")
+STOCK_SERIES = {"EQ", "BE", "BZ"}       # BE and BZ: the same shares under trading restrictions
+
+NUMBER = r"(\d+(?:\.\d+)?)"
+SPLIT = re.compile(rf"F ?V ?SPLT ?(?:FRM)? ?RS ?{NUMBER} ?TO ?(?:R[SE])? ?{NUMBER}?")
+BONUS = re.compile(r"(?:BONUS ?-?|ADD ISSUANCE) ?(\d+) ?: ?(\d+)")
+RIGHTS = re.compile(r"R(?:IGH?TS?|GH?TS?|HTS) ?-? ?\d")
+
+
+class Action(NamedTuple):
+    symbol: str
+    ex_date: date
+    kind: str                   # split, bonus, demerger or rights
+    factor: float | None
+    source: str                 # NSE's own words, or the reason from action_fixes.csv
+
+
+# ---------- understanding one line ----------
+
+def parse_purpose(text: str) -> tuple[str, float | None] | None:
+    """Turn NSE's wording into (kind, factor). None means it doesn't change the price basis."""
+    text = " ".join(text.upper().split())
+    if found := SPLIT.match(text):
+        old, new = found.groups()       # new is missing when NSE's text is cut off
+        return "split", round(float(new) / float(old), 10) if new else None
+    if found := BONUS.match(text):
+        extra, held = map(int, found.groups())
+        return "bonus", round(held / (held + extra), 10)
+    if "DEMERGER" in text:
+        return "demerger", None
+    if RIGHTS.match(text):
+        return "rights", None
+    return None
+
+
+def read_report(path: Path) -> list[tuple[str, date, str]]:
+    """Return (symbol, ex-date, purpose) for every share listed in one daily report."""
+    with zipfile.ZipFile(path) as z:
+        name = next(n for n in z.namelist() if re.fullmatch(r"bc\d+\.csv", n, re.IGNORECASE))
+        rows = list(csv.reader(io.StringIO(z.read(name).decode("latin-1"))))
+    listed = []
+    for row in rows[1:]:
+        if len(row) < 10:       # a blank line, or an empty file
+            continue
+        series, symbol, ex_date = row[0].strip(), row[1].strip(), row[6].strip()
+        if series in STOCK_SERIES and ex_date:
+            style = "%d/%m/%Y" if "/" in ex_date else "%Y-%m-%d"        # changed on 13 Oct 2025
+            purpose = ",".join(row[9:]).strip()         # a few purposes contain a comma
+            listed.append((symbol, datetime.strptime(ex_date, style).date(), purpose))
+    return listed
+
+
+# ---------- which listed actions really happened ----------
+
+def confirmed(reports: dict[date, list]) -> list[tuple[str, date, str]]:
+    """Keep actions still listed in the last report before their ex-date.
+
+    NSE drops an action from the list when it is postponed or cancelled. Actions
+    whose ex-date is after our newest report haven't happened yet.
+    """
+    days = sorted(day for day, listed in reports.items() if listed)
+    last_listed = {}
+    for day in days:
+        for action in reports[day]:
+            last_listed[action] = day
+    kept = []
+    for action, last in last_listed.items():
+        ex_date = action[1]
+        earlier = bisect_left(days, ex_date)
+        if ex_date <= days[-1] and (earlier == 0 or last >= days[earlier - 1]):
+            kept.append(action)
+    return kept
+
+
+# ---------- demergers: estimating the factor from prices ----------
+
+def stock_prices(path: Path) -> dict[str, tuple[float, float]]:
+    """Return {symbol: (open, close)} from a raw stock file, including BE and BZ."""
+    with zipfile.ZipFile(path) as z:
+        rows = list(csv.reader(io.StringIO(z.read(z.namelist()[0]).decode("latin-1"))))
+    header = [name.strip() for name in rows[0]]
+    names = (("SYMBOL", "SERIES", "OPEN", "CLOSE") if "SYMBOL" in header
+             else ("TckrSymb", "SctySrs", "OpnPric", "ClsPric"))
+    symbol, series, open_, close = map(header.index, names)
+    return {row[symbol].strip(): (float(row[open_]), float(row[close]))
+            for row in rows[1:] if row[series].strip() in STOCK_SERIES}
+
+
+def demerger_factor(symbol: str, ex_date: date, others: float, raw_dir: Path = RAW_DIR) -> float | None:
+    """Opening price on the ex-date / close the day before. None if it didn't trade on both days.
+
+    others is the factor of a split or bonus on the same day, which is taken out.
+    """
+    files = sorted((describe_file(path)[0], path) for path in (raw_dir / "cm").glob("*.zip"))
+    i = bisect_left(files, (ex_date,))
+    if i == 0 or i == len(files):
+        return None
+    before = stock_prices(files[i - 1][1]).get(symbol)
+    after = stock_prices(files[i][1]).get(symbol)
+    if not before or not after:
+        return None
+    return round(min(after[0] / before[1] / others, 1.0), 6)    # losing a business can't add value
+
+
+# ---------- putting it together ----------
+
+def read_fixes(path: Path = FIXES_FILE) -> list[Action]:
+    with path.open(newline="", encoding="utf-8") as f:
+        return [Action(row["symbol"], date.fromisoformat(row["ex_date"]), row["kind"],
+                       float(row["factor"]) if row["factor"] else None, "Fix: " + row["reason"])
+                for row in csv.DictReader(f)]
+
+
+def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
+                  raw_dir: Path = RAW_DIR) -> list[Action]:
+    """Parse the confirmed lines, apply the fixes and estimate the demergers."""
+    found = {}
+    for symbol, ex_date, purpose in sorted(listed):
+        parsed = parse_purpose(purpose)
+        if parsed is None:
+            continue
+        action = Action(symbol, ex_date, *parsed, purpose)
+        same = found.setdefault(action[:3], action)
+        if same.factor != action.factor:
+            raise ValueError(f"Two different ratios for {action[:3]}: {same.source!r}, {purpose!r}")
+
+    for fix in fixes:
+        if fix.factor is None:
+            del found[fix[:3]]          # fails loudly if a fix no longer matches anything
+        else:
+            found[fix[:3]] = fix
+
+    unreadable = [a for a in found.values() if a.kind in ("split", "bonus") and a.factor is None]
+    if unreadable:
+        raise ValueError(f"No ratio could be read. Add these to {FIXES_FILE.name}: {unreadable}")
+
+    for key, action in found.items():
+        if action.kind == "demerger":
+            others = 1.0
+            for kind in ("split", "bonus"):
+                if same_day := found.get((action.symbol, action.ex_date, kind)):
+                    others *= same_day.factor
+            found[key] = action._replace(factor=demerger_factor(action.symbol, action.ex_date, others, raw_dir))
+    return sorted(found.values())
+
+
+def read_all(raw_dir: Path = RAW_DIR) -> list[Action]:
+    """Every action in the downloaded reports, with the fixes applied."""
+    paths = (raw_dir / "pr").glob("PR*.zip")
+    reports = {datetime.strptime(path.stem, "PR%d%m%y").date(): read_report(path) for path in paths}
+    if not reports:
+        raise SystemExit("No reports found. Run  python -m src.ingest.download_actions  first.")
+    return build_actions(confirmed(reports), read_fixes(), raw_dir)
+
+
+def replace_table(cursor, actions: list[Action]) -> int:
+    """Empty the table and fill it again. The caller commits, so it is all or nothing."""
+    cursor.execute("DELETE FROM corporate_action")
+    execute_values(cursor, "INSERT INTO corporate_action (symbol, ex_date, kind, factor, source) VALUES %s", actions)
+    cursor.execute("SELECT count(*) FROM corporate_action")
+    return cursor.fetchone()[0]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Read corporate actions from NSE's daily reports.")
+    parser.add_argument("--load", action="store_true", help="replace the table corporate_action")
+    args = parser.parse_args()
+
+    actions = read_all()
+    print(f"{len(actions):,} corporate actions, {min(a.ex_date for a in actions)} to {max(a.ex_date for a in actions)}")
+    for kind, count in Counter(a.kind for a in actions).most_common():
+        missing = sum(a.kind == kind and a.factor is None for a in actions)
+        print(f"  {kind:9} {count:4}" + (f"   ({missing} without a factor, not adjusted)" if missing else ""))
+    print(f"  {sum(a.source.startswith('Fix: ') for a in actions)} of these come from {FIXES_FILE.name}")
+
+    if not args.load:
+        print("\nNothing was saved. Add --load to put them in the database.")
+        return
+    connection = get_engine().raw_connection()
+    try:
+        with connection.cursor() as cursor:
+            saved = replace_table(cursor, actions)
+        connection.commit()
+        print(f"\nSaved {saved:,} rows in corporate_action.")
+    finally:
+        connection.close()
+
+
+if __name__ == "__main__":
+    main()

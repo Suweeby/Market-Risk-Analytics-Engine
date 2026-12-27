@@ -1,0 +1,52 @@
+# Two containers: "db" (Postgres 18) and "app" (Python).
+# This is a separate, empty copy of the database. It never touches a Postgres
+# installed on your computer. The password comes from .env, never from this file.
+#
+#   docker compose up -d --wait          start the database
+#   docker compose run --rm app          run the tests
+#   docker compose down                  stop (the data is kept)
+name: riskdesk
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: riskdesk_user
+      POSTGRES_DB: riskdesk
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env and set DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"       # this computer only; 5432 may already be in use
+    volumes:
+      - db_data:/var/lib/postgresql     # Postgres 18 images store data here, not in .../data
+      # Run once, in name order, the first time the database starts:
+      - ./sql/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/02_dim_date.sql:/docker-entrypoint-initdb.d/02_dim_date.sql:ro
+    healthcheck:
+      # -h matters: during first-time setup Postgres does not answer on the network yet.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "riskdesk_user", "-d", "riskdesk"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    build: .
+    profiles: ["tools"]             # started only by "docker compose run", not by "up"
+    environment:
+      DB_HOST: db                   # containers find each other by service name
+      DB_PORT: "5432"
+      DB_NAME: riskdesk
+      DB_USER: riskdesk_user
+      DB_PASSWORD: ${DB_PASSWORD:?Copy .env.example to .env and set DB_PASSWORD}
+    volumes:
+      - ./data:/app/data            # downloaded files stay on your computer
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db_data:

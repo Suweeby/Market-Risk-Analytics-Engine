@@ -1,0 +1,19 @@
+# Never sent to Docker when it builds the image.
+
+# Secrets
+.env
+
+# Large or re-creatable
+.venv/
+data/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+
+# Not needed to run the code
+.git/
+.claude/
+CLAUDE.md
+dashboard/
+notebooks/
+reports/

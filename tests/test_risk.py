@@ -30,6 +30,15 @@ def nifty_put(cursor):
         return cursor.fetchone()[0]
 
     def add(futures: dict, puts: dict, option_type: str = "PE") -> dict[str, dict]:
+        # NSE lists next month's future every day; its expiry date is the monthly one.
+        futures, last = {e: dict(p) for e, p in futures.items()}, {}
+        for (expiry, _), prices in puts.items():
+            for day in prices:
+                last[day, expiry[:7]] = max(expiry, last.get((day, expiry[:7]), ""))
+        for (day, month), expiry in last.items():
+            if not any(e[:7] == month and day in p for e, p in futures.items()):
+                futures.setdefault(expiry, {})[day] = 20000
+
         contracts = [(new_contract("FUTIDX", expiry, None, None), prices) for expiry, prices in futures.items()]
         contracts += [(new_contract("OPTIDX", expiry, strike, option_type), prices)
                       for (expiry, strike), prices in puts.items()]
@@ -87,6 +96,12 @@ def test_unreliable_puts_are_never_chosen(nifty_put, strike, price):
 
 def test_a_weekly_put_in_the_same_month_is_ignored(nifty_put):
     day = nifty_put(FALLING, {("2025-02-06", 19000): {MONDAY: 60}, (FEBRUARY, 18800): {MONDAY: 80}})[MONDAY]
+    assert (str(day["expiry_date"]), day["strike_price"]) == (FEBRUARY, 18800)
+
+
+def test_a_weekly_put_that_expires_after_the_monthly_one_is_ignored(nifty_put):
+    futures = {JANUARY: {MONDAY: 20000}, FEBRUARY: {MONDAY: 20000}}
+    day = nifty_put(futures, {(FEBRUARY, 18800): {MONDAY: 80}, ("2025-02-28", 19000): {MONDAY: 60}})[MONDAY]
     assert (str(day["expiry_date"]), day["strike_price"]) == (FEBRUARY, 18800)
 
 

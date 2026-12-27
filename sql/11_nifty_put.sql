@@ -29,21 +29,21 @@ WITH market AS (
            lead(trade_date) OVER (ORDER BY trade_date)     AS next_day
     FROM v_nifty_future
 ),
-listed AS (
-    -- 75 days is enough to reach next month's expiry, and skips years of far-away ones.
+puts AS MATERIALIZED (
+    -- Monthly puts only. NIFTY futures are never weekly, so the monthly put is the one that expires
+    -- on the same date as a future listed that day. "The last expiry of the month" is not enough: in
+    -- March 2025 NSE listed a weekly put for 30 April, after the monthly one on 24 April.
+    -- Month and strike identify a put, so it stays the same contract even when NSE moves its expiry date.
     SELECT f.trade_date, f.instrument_id, f.settle_price, f.volume, d.expiry_date, d.strike_price,
-           date_trunc('month', d.expiry_date)::date        AS put_month,
-           max(d.expiry_date) OVER (PARTITION BY f.trade_date, date_trunc('month', d.expiry_date)) AS monthly_expiry
+           date_trunc('month', d.expiry_date)::date        AS put_month
     FROM fact_fno_daily f
     JOIN dim_instrument d USING (instrument_id)
     WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'OPTIDX' AND d.option_type = 'PE'
-      AND d.expiry_date <= f.trade_date + 75
-),
-puts AS MATERIALIZED (
-    -- Weekly puts are left out: the monthly one expires last in its month. Month and strike
-    -- identify it, so it stays the same contract even when NSE moves its expiry date.
-    SELECT * FROM listed
-    WHERE expiry_date = monthly_expiry
+      AND d.expiry_date <= f.trade_date + 75      -- enough to reach next month's expiry
+      AND (f.trade_date, d.expiry_date) IN (
+          SELECT f.trade_date, d.expiry_date
+          FROM fact_fno_daily f JOIN dim_instrument d USING (instrument_id)
+          WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'FUTIDX')
 ),
 chosen AS (
     -- DISTINCT ON keeps the first row of each day: the strike nearest to 95%.

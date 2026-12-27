@@ -161,7 +161,7 @@ LATERAL (VALUES
     (18, 'F&O',     'Stock future over 25% away from its stock',      v.far_from_stock,    FALSE, 'One of the two prices is wrong'),
     (19, 'days',    'Weekdays without trading',                       c.weekday_holidays,  TRUE,  'Market holidays'),
     (20, 'stocks',  'Stock returns after days away',                  s.returns,           TRUE,  'It left the EQ series or was suspended: no daily return across the gap'),
-    (21, 'stocks',  'Opened over 21% below the last close',           s.corporate_actions, TRUE,  'Split, bonus or demerger: adjust in Module 2'),
+    (21, 'stocks',  'Opened over 21% below the last close',           s.corporate_actions, TRUE,  'Split, bonus or demerger: use v_adjusted_price'),
     (22, 'stocks',  'Other one-day moves over 21%',                   s.big_moves,         TRUE,  'Real moves, listed below: keep them'),
     (23, 'F&O',     'Close outside the low-high range',               f.close_outside,     TRUE,  'NSE calculates the close of thinly traded futures'),
     (24, 'F&O',     'Traded, but no open, high or low',               f.traded_no_high,    TRUE,  'NSE left them blank for a few lots'),

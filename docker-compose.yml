@@ -21,6 +21,13 @@ services:
       # Run once, in name order, the first time the database starts:
       - ./sql/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./sql/02_dim_date.sql:/docker-entrypoint-initdb.d/02_dim_date.sql:ro
+      - ./sql/05_security_links.sql:/docker-entrypoint-initdb.d/05_security_links.sql:ro
+      - ./sql/06_nifty_future.sql:/docker-entrypoint-initdb.d/06_nifty_future.sql:ro
+      - ./sql/07_adjusted_prices.sql:/docker-entrypoint-initdb.d/07_adjusted_prices.sql:ro
+      - ./sql/08_daily_returns.sql:/docker-entrypoint-initdb.d/08_daily_returns.sql:ro
+      - ./sql/09_rolling_risk.sql:/docker-entrypoint-initdb.d/09_rolling_risk.sql:ro
+      # Never run by themselves. For the checks: psql -f /sql/03_validation.sql
+      - ./sql:/sql:ro
     healthcheck:
       # -h matters: during first-time setup Postgres does not answer on the network yet.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "riskdesk_user", "-d", "riskdesk"]

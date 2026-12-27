@@ -184,7 +184,9 @@ def read_all(raw_dir: Path = RAW_DIR) -> list[Action]:
     reports = {datetime.strptime(path.stem, "PR%d%m%y").date(): read_report(path) for path in paths}
     if not reports:
         raise SystemExit("No reports found. Run  python -m src.ingest.download_actions  first.")
-    return build_actions(confirmed(reports), read_fixes(), raw_dir)
+    # Only the fixes for days these reports cover, so a one-month download works too.
+    fixes = [fix for fix in read_fixes() if min(reports) < fix.ex_date <= max(reports)]
+    return build_actions(confirmed(reports), fixes, raw_dir)
 
 
 def replace_table(cursor, actions: list[Action]) -> int:

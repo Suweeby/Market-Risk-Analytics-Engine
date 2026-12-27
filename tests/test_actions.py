@@ -122,3 +122,10 @@ def test_the_real_fixes_file_is_valid():
     fixes = actions.read_fixes()
     assert len({fix[:3] for fix in fixes}) == len(fixes)
     assert all(fix.kind in ("split", "bonus") and len(fix.source) > 20 for fix in fixes)
+
+
+def test_a_short_download_only_uses_the_fixes_of_its_own_days(tmp_path):
+    """The README loads one month. Fixes for other years must not break it or slip into the table."""
+    write_report(tmp_path / "pr", FRIDAY, HEADER, "EQ,RELIANCE,Reliance,,,,28/10/2024,,,BONUS 1:1")
+    write_report(tmp_path / "pr", TUESDAY, HEADER, "EQ,TCS,Tata,,,,30/10/2024,,,DIV - RS 5 PER SH")
+    assert [(a.symbol, a.ex_date) for a in actions.read_all(tmp_path)] == [("RELIANCE", MONDAY)]

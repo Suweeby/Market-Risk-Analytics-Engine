@@ -323,3 +323,74 @@ def test_the_nifty_future_is_included(cursor, nifty_future, risk):
     rows = risk({"ABC": [100, 101, 102]})["NIFTY FUT"]
     assert [float(row["drawdown"]) for row in rows] == pytest.approx([0, 0, -0.1])
     assert {row["security_id"] for row in rows} == {0}
+
+
+# ---------- 10_analytics_checks.sql: is every kind of damage caught? ----------
+
+CHECKS = re.search(r"\\echo '===[^\n]*\n(.*)", Path("sql/10_analytics_checks.sql").read_text(encoding="utf-8"), re.DOTALL)[1]
+
+
+def verdicts(cursor) -> dict[int, str]:
+    cursor.execute(CHECKS)
+    return {row[0]: row[4] for row in cursor.fetchall()}
+
+
+@pytest.fixture
+def good_market(cursor, nifty_future, risk):
+    """Thirty days of a share, a fund, a share with a bonus on day 15, and the NIFTY future."""
+    nifty_future(("2024-02-29", {str(day_number(i)): 200 + i % 2 for i in range(30)}))
+    risk({"ABC": zigzag(30), "NIFTYBEES": zigzag(30), "BONUS": [100] * 15 + [50] * 15},
+         ("BONUS", str(day_number(15)), "bonus", 0.5))
+    cursor.execute("""UPDATE fact_eq_daily f SET prev_close = x.last_close
+                      FROM (SELECT trade_date, instrument_id, lag(close_price, 1, close_price)
+                                   OVER (PARTITION BY instrument_id ORDER BY trade_date) AS last_close
+                            FROM fact_eq_daily) x
+                      WHERE x.trade_date = f.trade_date AND x.instrument_id = f.instrument_id""")
+    return cursor
+
+
+def break_view(cursor, view: str, column: str = "", formula: str = "", where: str = "TRUE") -> None:
+    """Put a mistake into a view: a wrong formula for one column, or missing rows."""
+    cursor.execute(f"SELECT * FROM {view} LIMIT 0")
+    columns = ", ".join(f"{formula} AS {name[0]}" if name[0] == column else name[0] for name in cursor.description)
+    cursor.execute("SELECT pg_get_viewdef(%s::regclass)", (view,))
+    definition = cursor.fetchone()[0].rstrip().rstrip(";")
+    cursor.execute(f"CREATE OR REPLACE VIEW {view} AS SELECT {columns} FROM ({definition}) x WHERE {where}")
+
+
+def test_good_views_have_no_failures(good_market):
+    assert "FAIL" not in verdicts(good_market).values()
+
+
+@pytest.mark.parametrize("check, damage", [
+    (1, "UPDATE dim_instrument SET isin = (SELECT isin FROM dim_instrument WHERE symbol = 'ABC') WHERE symbol = 'BONUS'"),
+    (3, "INSERT INTO corporate_action VALUES ('ABC', '2025-01-01', 'split', 0.5, 'test')"),
+    (4, "UPDATE corporate_action SET factor = 0.25"),
+    (4, "INSERT INTO corporate_action VALUES ('ABC', '2024-01-11', 'split', 0.5, 'never happened')"),
+    (5, "DELETE FROM corporate_action"),
+    (6, "UPDATE fact_eq_daily SET prev_close = prev_close * 1.01 WHERE trade_date = '2024-01-11'"),
+    (8, "DELETE FROM fact_fno_daily WHERE trade_date = '2024-01-11'"),
+    (9, "UPDATE fact_fno_daily SET settle_price = settle_price * 1.1 WHERE trade_date = '2024-01-11'"),
+])
+def test_each_kind_of_bad_data_is_caught(good_market, check, damage):
+    good_market.execute(damage)
+    assert good_market.rowcount > 0, "the damage changed nothing"
+    assert verdicts(good_market)[check] == "FAIL"
+
+
+@pytest.mark.parametrize("check, mistake", [
+    (2, dict(view="v_adjusted_price", where="trade_date <> '2024-01-11'")),
+    (7, dict(view="v_daily_return", column="log_return", formula="coalesce(log_return, 0)")),       # 0 instead of empty
+    (10, dict(view="v_rolling_risk", column="drawdown", formula="drawdown + 0.5")),
+    (11, dict(view="v_rolling_risk", column="vol_20d", formula="vol_20d * 1.01")),
+])
+def test_each_kind_of_wrong_view_is_caught(good_market, check, mistake):
+    break_view(good_market, **mistake)
+    assert verdicts(good_market)[check] == "FAIL"
+
+
+def test_a_rights_issue_is_known_not_a_failure(good_market):
+    good_market.execute("INSERT INTO corporate_action VALUES ('ABC', '2024-01-11', 'rights', NULL, 'test')")
+    found = verdicts(good_market)
+    assert found[12] == found[14] == "KNOWN"
+    assert "FAIL" not in found.values()

@@ -10,14 +10,14 @@ built on 5 years of NSE data.
 ## Status
 - [x] Project setup
 - [x] Module 1: Data ingestion, star schema and data checks
-- [ ] Module 2: SQL analytics layer
+- [x] Module 2: SQL analytics layer (adjusted prices, returns, volatility, drawdowns)
 - [ ] Module 3: Risk engine (VaR, ES, GARCH)
 - [ ] Module 4: VaR backtesting
 - [ ] Module 5: Stress testing and Greeks exposure
 - [ ] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
 
-There are no risk numbers yet. The limits of the VaR model will be listed here once Module 3 exists.
+There is no VaR yet. The limits of the VaR model will be listed here once Module 3 exists.
 
 ## The data
 
@@ -28,14 +28,32 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 **Left out:** stock options, options on other indices, and other share series.
 
 **Know before using the numbers:**
-- Prices are as NSE published them. They are **not adjusted** for splits, bonuses or demergers,
-  so a raw daily return across one of those dates is wrong.
+- The tables hold prices as NSE published them, so a split or bonus looks like a crash there.
+  Use the views below, which adjust for splits, bonuses and demergers.
+- **Dividends and rights issues are not adjusted.** Returns are slightly too low on dividend days.
+- Demerger factors are estimates: that day's opening price divided by the close before it.
+- NSE's list of corporate actions has gaps. `src/ingest/action_fixes.csv` corrects 37 entries, each with its evidence.
 - Data is end of day only. There are no intraday prices.
 - Lot size and underlying price exist only from 8 Jul 2024, when NSE changed its file format.
 - An option that did not trade keeps an old closing price. Its settlement price is the better value,
   except on expiry day, when NSE puts the index level there.
 
-`sql/03_validation.sql` checks the loaded data for missing days, duplicates and impossible prices.
+## What you can query
+
+| View | What it gives you |
+|---|---|
+| `v_security` | One ID per share, even after it changed its symbol (ZOMATO became ETERNAL) |
+| `v_adjusted_price` | Share prices without the jumps from splits, bonuses and demergers |
+| `v_daily_return` | One-day simple and log returns, left empty when there isn't a true one-day move |
+| `v_rolling_risk` | Volatility over 20, 60 and 250 trading days, and drawdowns |
+| `v_nifty_future` | One continuous NIFTY future built from about 60 monthly contracts |
+
+Filter `v_daily_return` and `v_rolling_risk` by `current_symbol`: one share takes about a second, all of them over a minute.
+
+Two files check the numbers, and say PASS, FAIL or KNOWN for each check:
+- `sql/03_validation.sql`: missing days, duplicates and impossible prices in the loaded data.
+- `sql/10_analytics_checks.sql`: the views above. For example, every return is compared with NSE's own
+  "previous close", which the views never use.
 
 ## Run it with Docker
 
@@ -45,19 +63,22 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and G
 git clone https://github.com/Suweeby/Market-Risk-Analytics-Engine.git riskdesk
 cd riskdesk
 Copy-Item .env.example .env        # then open .env and set your own DB_PASSWORD
-docker compose up -d --wait        # start Postgres and create the 5 tables
+docker compose up -d --wait        # start Postgres and create the tables and views
 docker compose run --rm app        # run the tests
 ```
 
-Load one month of data and check it:
+Load one month of prices, then its splits and bonuses, and check both:
 
 ```powershell
 docker compose run --rm app python -m src.ingest.download --start 2024-07-01 --end 2024-07-31
 docker compose run --rm app python -m src.ingest.load --start 2024-07-01 --end 2024-07-31
-docker compose exec db psql -U riskdesk_user -d riskdesk -c "SELECT * FROM etl_load_log ORDER BY trade_date DESC LIMIT 5;"
+docker compose run --rm app python -m src.ingest.download_actions --start 2024-07-01 --end 2024-07-31
+docker compose run --rm app python -m src.ingest.actions --load
+docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/03_validation.sql
+docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/10_analytics_checks.sql
 ```
 
-Without dates, both commands cover the full five years. The download pauses between files to be polite to NSE.
+Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.
 
 `docker compose down` stops everything and keeps the data. Adding `-v` **deletes the Docker database**.
 

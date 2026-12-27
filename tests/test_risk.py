@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from src.risk import portfolio
+from src.risk import history, portfolio
 from src.risk.portfolio import Quote, Target
 from test_analytics import create_views
 
@@ -203,3 +203,90 @@ def test_prices_come_from_the_newest_day_and_saving_twice_changes_nothing(cursor
     assert portfolio.replace_table(cursor, positions) == portfolio.replace_table(cursor, positions) == 5
     cursor.execute("SELECT sum(value), count(*) FILTER (WHERE instrument_id IS NULL) FROM portfolio_position")
     assert cursor.fetchone() == (portfolio.CAPITAL, 1)
+
+
+# ---------- 13_portfolio_pnl.sql and src/risk/history.py ----------
+
+THREE_DAYS = {JANUARY: {MONDAY: 20000, TUESDAY: 19000, WEDNESDAY: 19000}}
+TWO_PUTS = {(FEBRUARY, 19000): {MONDAY: 100, TUESDAY: 500}, (FEBRUARY, 18100): {TUESDAY: 120, WEDNESDAY: 100}}
+
+
+@pytest.fixture
+def replay(cursor, nifty_put):
+    """Replay a small portfolio (exposures 1000, 500, -2000 and 3000) and return the cursor.
+
+    share: {day: close} for ABC. Leave a day out and ABC didn't trade that day.
+    """
+    for name in ("05_security_links.sql", "07_adjusted_prices.sql", "08_daily_returns.sql", "12_portfolio.sql", "13_portfolio_pnl.sql"):
+        create_views(cursor, name)
+
+    def add(share: dict, as_of: str = WEDNESDAY):
+        nifty_put(THREE_DAYS, TWO_PUTS)
+        for symbol, isin, closes in [("ABC", "INE111A01011", share), ("OTHER", "INE333A01011", {MONDAY: 10, TUESDAY: 99}),
+                                     ("GOLDBEES", "INF204KB17I5", {MONDAY: 50, TUESDAY: 51, WEDNESDAY: 51})]:
+            cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES (%s, 'EQ', %s) "
+                           "RETURNING instrument_id", (symbol, isin))
+            instrument_id = cursor.fetchone()[0]
+            for day, close in closes.items():
+                cursor.execute("INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price) VALUES (%s, %s, %s)",
+                               (day, instrument_id, close))
+        cursor.execute("UPDATE dim_date SET is_trading_day = TRUE WHERE trade_date IN (%s, %s, %s)", (MONDAY, TUESDAY, WEDNESDAY))
+        held = [("ABC", "share", 1000), ("GOLDBEES", "gold", 500), ("NIFTY FUT", "future", -2000), ("NIFTY PUT", "put", 3000)]
+        rows = [portfolio.Position(name, kind, kind, as_of, instrument_id, 1, 1, 0, exposure) for name, kind, exposure in held]
+        portfolio.replace_table(cursor, rows + [portfolio.Position("CASH", "cash", "Cash", as_of, None, None, None, 100, 0)])
+        return cursor
+
+    return add
+
+
+def day_totals(cursor) -> dict[str, dict]:
+    cursor.execute("SELECT * FROM v_portfolio_pnl ORDER BY trade_date")
+    names = [column[0] for column in cursor.description]
+    return {str(row[0]): dict(zip(names, row)) for row in cursor.fetchall()}
+
+
+ABC = {MONDAY: 100, TUESDAY: 90, WEDNESDAY: 99}
+
+
+def test_profit_is_exposure_times_the_days_move(replay):
+    days = day_totals(replay(ABC))
+    assert list(days) == [TUESDAY, WEDNESDAY]                   # Monday has no day before it
+    tuesday = days[TUESDAY]
+    assert tuesday["shares_pnl"] == -100                        # 1000 x -10%
+    assert tuesday["gold_pnl"] == 10                            # 500 x +2%
+    assert tuesday["future_pnl"] == 100                         # sold, and NIFTY fell 5%
+    assert tuesday["put_pnl"] == 60                             # 3000 x (500 - 100) / 20000
+    assert tuesday["pnl"] == -100 + 10 + 100 + 60
+
+
+def test_each_day_starts_from_the_same_exposure(replay):
+    # ABC fell to 90 and then rose 10%. That is +10% of 1000, not of the 900 left after Tuesday.
+    assert day_totals(replay(ABC))[WEDNESDAY]["shares_pnl"] == 100
+
+
+def test_a_position_without_a_move_empties_the_total(replay):
+    cursor = replay({MONDAY: 100, TUESDAY: 90})
+    wednesday = day_totals(cursor)[WEDNESDAY]
+    assert (wednesday["pnl"], wednesday["positions_without_move"]) == (None, 1)
+    with pytest.raises(ValueError, match=f"Moves missing: 1, for example ABC on {WEDNESDAY}"):
+        history.read_history(cursor)
+
+
+def test_days_after_the_portfolio_was_priced_are_left_out(replay):
+    assert list(day_totals(replay(ABC, as_of=TUESDAY))) == [TUESDAY]
+
+
+def test_python_reads_the_same_totals(replay):
+    cursor = replay(ABC)
+    rows = history.read_history(cursor)
+    totals = [float(day["pnl"]) for day in day_totals(cursor).values()]
+    assert set(rows.holding) == {"ABC", "GOLDBEES", "NIFTY FUT", "NIFTY PUT"}       # no cash, no OTHER
+    for column in ("holding", "kind", "sector"):
+        assert history.daily_table(rows, column).sum(axis=1).tolist() == pytest.approx(totals)
+
+
+def test_an_empty_portfolio_is_explained(replay):
+    cursor = replay(ABC)
+    cursor.execute("DELETE FROM portfolio_position")
+    with pytest.raises(SystemExit, match="src.risk.portfolio --load"):
+        history.read_history(cursor)

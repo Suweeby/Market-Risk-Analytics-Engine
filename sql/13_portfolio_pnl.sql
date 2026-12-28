@@ -7,9 +7,9 @@
 -- Creates two views and changes no data. Safe to re-run.
 --
 -- This is a replay, not a history of real trades. We take the positions we hold
--- TODAY and apply every past day's move to them: NIFTY fell 6.4% on 4 Jun 2024,
--- so what would that day do to this portfolio? Each day starts again from the
--- same Rs 10 crore, so the days must not be chained into a growth chart.
+-- TODAY and apply every past day's move to them: the NIFTY future fell 6.4% on
+-- 4 Jun 2024, so what would that day do to this portfolio? Each day starts again
+-- from the same Rs 10 crore, so the days must not be chained into a growth chart.
 --
 -- profit = exposure x that day's move, for every position.
 --

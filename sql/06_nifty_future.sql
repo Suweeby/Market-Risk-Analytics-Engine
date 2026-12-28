@@ -10,7 +10,7 @@
 --
 -- Rule: hold the nearest contract that does not expire today. That means we
 -- switch at the close one trading day before expiry, when the next contract
--- already has more open positions than the expiring one.
+-- usually has more open positions than the expiring one (on 56 of 60 switches).
 --
 -- Every return compares a contract with ITSELF the day before, never with the
 -- contract it replaced. That is what removes the fake jump.

@@ -6,7 +6,8 @@ split from Rs 10 to Rs 2. sql/07_adjusted_prices.sql uses the factors.
   split, bonus   the ratio NSE published
   demerger       NSE publishes no ratio, so it is estimated: opening price on the
                  day divided by the close before it
-  rights         stored without a factor: those prices are not adjusted
+  rights         stored without a factor: those prices are not adjusted. NSE's list misses
+                 some, so the XR (ex-rights) mark in its daily price file counts too
 
 NSE's list has gaps and mistakes. action_fixes.csv (next to this file) corrects them;
 a line there without a factor removes a listed action.
@@ -67,13 +68,21 @@ def parse_purpose(text: str) -> tuple[str, float | None] | None:
     return None
 
 
+def rows_of(path: Path, file: str, containing: str = "") -> list[list[str]]:
+    """The rows of one file in a daily report: "bc" lists corporate actions, "pd" has the day's prices.
+
+    containing: skip the lines without this text, except the header. Much faster on the price files.
+    """
+    with zipfile.ZipFile(path) as z:
+        name = next(n for n in z.namelist() if re.fullmatch(rf"{file}\d+\.csv", n, re.IGNORECASE))
+        lines = io.StringIO(z.read(name).decode("latin-1"))
+    return list(csv.reader(line for i, line in enumerate(lines) if i == 0 or containing in line))
+
+
 def read_report(path: Path) -> list[tuple[str, date, str]]:
     """Return (symbol, ex-date, purpose) for every share listed in one daily report."""
-    with zipfile.ZipFile(path) as z:
-        name = next(n for n in z.namelist() if re.fullmatch(r"bc\d+\.csv", n, re.IGNORECASE))
-        rows = list(csv.reader(io.StringIO(z.read(name).decode("latin-1"))))
     listed = []
-    for row in rows[1:]:
+    for row in rows_of(path, "bc")[1:]:
         if len(row) < 10:       # a blank line, or an empty file
             continue
         series, symbol, ex_date = row[0].strip(), row[1].strip(), row[6].strip()
@@ -82,6 +91,18 @@ def read_report(path: Path) -> list[tuple[str, date, str]]:
             purpose = ",".join(row[9:]).strip()         # a few purposes contain a comma
             listed.append((symbol, datetime.strptime(ex_date, style).date(), purpose))
     return listed
+
+
+def read_ex_rights(path: Path) -> set[str]:
+    """Return the shares NSE marked XR (ex-rights) on the day of this report.
+
+    Only the rights mark is used. NSE also left the bonus mark, XB, on the old dates of
+    four postponed bonuses, so trusting that one would adjust their prices twice.
+    """
+    header, *rows = rows_of(path, "pd", containing="XR")
+    series, symbol, mark = map([name.strip() for name in header].index, ("SERIES", "SYMBOL", "CORP_IND"))
+    return {row[symbol].strip() for row in rows
+            if len(row) > mark and row[mark].strip() == "XR" and row[series].strip() in STOCK_SERIES}
 
 
 # ---------- which listed actions really happened ----------
@@ -146,8 +167,8 @@ def read_fixes(path: Path = FIXES_FILE) -> list[Action]:
 
 
 def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
-                  raw_dir: Path = RAW_DIR) -> list[Action]:
-    """Parse the confirmed lines, apply the fixes and estimate the demergers."""
+                  raw_dir: Path = RAW_DIR, ex_rights: list[tuple[str, date]] = ()) -> list[Action]:
+    """Parse the confirmed lines, add the marked rights issues, apply the fixes and estimate the demergers."""
     found = {}
     for symbol, ex_date, purpose in sorted(listed):
         parsed = parse_purpose(purpose)
@@ -157,6 +178,10 @@ def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
         same = found.setdefault(action[:3], action)
         if same.factor != action.factor:
             raise ValueError(f"Two different ratios for {action[:3]}: {same.source!r}, {purpose!r}")
+
+    for symbol, day in ex_rights:       # setdefault: a listed one keeps NSE's own words
+        found.setdefault((symbol, day, "rights"),
+                         Action(symbol, day, "rights", None, "Not in NSE's list just before the day. Marked XR (ex-rights) in its price file"))
 
     for fix in fixes:
         if fix.factor is None:
@@ -180,13 +205,14 @@ def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
 
 def read_all(raw_dir: Path = RAW_DIR) -> list[Action]:
     """Every action in the downloaded reports, with the fixes applied."""
-    paths = (raw_dir / "pr").glob("PR*.zip")
-    reports = {datetime.strptime(path.stem, "PR%d%m%y").date(): read_report(path) for path in paths}
+    paths = {datetime.strptime(path.stem, "PR%d%m%y").date(): path for path in (raw_dir / "pr").glob("PR*.zip")}
+    reports = {day: read_report(path) for day, path in paths.items()}
     if not reports:
         raise SystemExit("No reports found. Run  python -m src.ingest.download_actions  first.")
     # Only the fixes for days these reports cover, so a one-month download works too.
     fixes = [fix for fix in read_fixes() if min(reports) < fix.ex_date <= max(reports)]
-    return build_actions(confirmed(reports), fixes, raw_dir)
+    ex_rights = [(symbol, day) for day, path in paths.items() for symbol in read_ex_rights(path)]
+    return build_actions(confirmed(reports), fixes, raw_dir, ex_rights)
 
 
 def replace_table(cursor, actions: list[Action]) -> int:

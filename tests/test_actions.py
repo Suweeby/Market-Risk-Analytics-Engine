@@ -11,6 +11,7 @@ from src.ingest import actions
 from src.ingest.actions import Action
 
 HEADER = "SERIES,SYMBOL,SECURITY,RECORD_DT,BC_STRT_DT,BC_END_DT,EX_DT,ND_STRT_DT,ND_END_DT,PURPOSE"
+PRICE_HEADER = "MKT,SERIES,SYMBOL,SECURITY,CLOSE_PRICE,CORP_IND,TRADES"
 FRIDAY, MONDAY, TUESDAY = date(2024, 10, 25), date(2024, 10, 28), date(2024, 10, 29)
 
 
@@ -49,10 +50,13 @@ def test_other_wording_is_ignored(text):
 
 # ---------- one report ----------
 
-def write_report(folder, day, *lines):
+def write_report(folder, day, *lines, marks=()):
+    """One daily report: the list of actions, and a price file where marks are (series, symbol, mark)."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"PR{day:%d%m%y}.zip"
+    prices = [f'N,{series},{symbol},"A NAME, LTD",100.00,{mark},5' for series, symbol, mark in marks]
     with zipfile.ZipFile(path, "w") as z:
+        z.writestr(f"Pd{day:%d%m%y}.csv", "\n".join([PRICE_HEADER, *prices, " , , ,,,,"]))
         z.writestr(f"bc{day:%d%m%Y}.csv", "\n".join(lines))
     return path
 
@@ -84,6 +88,31 @@ def test_only_actions_still_listed_just_before_the_day_are_kept():
 def test_an_empty_report_does_not_cancel_anything():
     real = ("REAL", TUESDAY, "BONUS 1:1")
     assert actions.confirmed({FRIDAY: [real], MONDAY: [], TUESDAY: [("X", TUESDAY, "DEMERGER")]})[0] == real
+
+
+# ---------- rights issues NSE's list misses ----------
+
+def test_a_rights_issue_is_also_found_by_its_mark_on_the_day(tmp_path):
+    line = "EQ,{0},A name,,,,29/10/2024,,,RIGHTS 6:47@PRM RS 1641"
+    write_report(tmp_path / "pr", FRIDAY, HEADER, line.format("VANISHED"), line.format("LISTED"))
+    write_report(tmp_path / "pr", MONDAY, HEADER, line.format("LISTED"), line.format("UNMARKED"))
+    write_report(tmp_path / "pr", TUESDAY, HEADER, "EQ,DIVIDEND,A name,,,,29/10/2024,,,DIV - RS 5 PER SH", marks=[
+        ("EQ", "VANISHED", "XR"), ("BE", "NEVERLISTED", "XR"), ("EQ", "LISTED", "XR"),
+        ("EQ", "UNMARKED", ""), ("EQ", "DIVIDEND", "XD"), ("GS", "ABOND", "XR")])
+    found = {a.symbol: a for a in actions.read_all(tmp_path)}
+    assert set(found) == {"VANISHED", "NEVERLISTED", "LISTED", "UNMARKED"}
+    assert {(a.ex_date, a.kind, a.factor) for a in found.values()} == {(TUESDAY, "rights", None)}
+    assert found["LISTED"].source.startswith("RIGHTS 6:47")         # NSE's own words when it has them
+    assert "XR" in found["VANISHED"].source
+
+
+def test_a_bonus_mark_on_a_postponed_day_is_not_a_bonus(tmp_path):
+    """NSE marked four postponed bonuses XB on the old day. Using that would adjust the price twice."""
+    write_report(tmp_path / "pr", FRIDAY, HEADER, "EQ,LATE,A name,,,,29/10/2024,,,BONUS 1:1")
+    write_report(tmp_path / "pr", MONDAY, HEADER, "EQ,LATE,A name,,,,15/11/2024,,,BONUS 1:1")
+    write_report(tmp_path / "pr", TUESDAY, HEADER, "EQ,LATE,A name,,,,15/11/2024,,,BONUS 1:1",
+                 marks=[("EQ", "LATE", "XB")])
+    assert actions.read_all(tmp_path) == []
 
 
 # ---------- fixes and demergers ----------

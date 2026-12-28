@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS dim_instrument (
     expiry_date      DATE,                                -- NULL for stocks
     strike_price     NUMERIC(12,2),                       -- NULL for stocks and futures
     option_type      CHAR(2),                             -- CE / PE, NULL otherwise
-    isin             TEXT,                                -- stocks only; the latest one (splits change it)
+    isin             TEXT,                                -- stocks only; the latest one (instrument_isin has all)
 
     CONSTRAINT chk_instrument_type
         CHECK (instrument_type IN ('EQ', 'FUTIDX', 'FUTSTK', 'OPTIDX', 'OPTSTK')),
@@ -39,6 +39,15 @@ CREATE TABLE IF NOT EXISTS dim_instrument (
         CHECK (option_type IN ('CE', 'PE')),
     CONSTRAINT uq_instrument
         UNIQUE NULLS NOT DISTINCT (symbol, instrument_type, expiry_date, strike_price, option_type)
+);
+
+-- ---------- Every ISIN a stock has had ----------
+-- A split gives a stock a new ISIN, and dim_instrument keeps only the latest one.
+-- v_security (05) needs the older ones to recognise a share that was renamed first and split later.
+CREATE TABLE IF NOT EXISTS instrument_isin (
+    instrument_id  INTEGER  NOT NULL REFERENCES dim_instrument(instrument_id),
+    isin           TEXT     NOT NULL,
+    PRIMARY KEY (instrument_id, isin)
 );
 
 -- ---------- FACT: daily equity prices ----------

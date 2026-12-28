@@ -21,14 +21,20 @@ def create_views(cursor, name: str) -> None:
 
 @pytest.fixture
 def securities(cursor):
-    """Add stocks as (symbol, isin, first day, last day) and read v_security back."""
+    """Add stocks as (symbol, isin, first day, last day) and read v_security back.
+
+    A list of ISINs means the stock had all of them, oldest first.
+    """
     create_views(cursor, "05_security_links.sql")
 
     def add(*stocks) -> dict[str, dict]:
         for symbol, isin, *days in stocks:
+            every_isin = isin if isinstance(isin, list) else [isin]
             cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) "
-                           "VALUES (%s, 'EQ', %s) RETURNING instrument_id", (symbol, isin))
+                           "VALUES (%s, 'EQ', %s) RETURNING instrument_id", (symbol, every_isin[-1]))
             instrument_id = cursor.fetchone()[0]
+            for old_isin in every_isin[:-1]:
+                cursor.execute("INSERT INTO instrument_isin VALUES (%s, %s)", (instrument_id, old_isin))
             for day in days:
                 cursor.execute("INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price) "
                                "VALUES (%s, %s, 100)", (day, instrument_id))
@@ -51,6 +57,25 @@ def test_a_split_on_the_day_of_the_rename_does_not_break_the_link(securities):
     found = securities(("PHILIPCARB", "INE602A01023", "2022-01-11", "2022-01-12"),
                        ("PCBL", "INE602A01031", "2022-01-13", "2022-01-14"))
     assert found["PHILIPCARB"]["security_id"] == found["PCBL"]["security_id"]
+
+
+def test_a_fund_that_split_after_its_rename_is_still_linked(securities):
+    # A fund's split changes its whole ISIN, so the two latest ISINs no longer match.
+    found = securities(("OLDFUND", "INF000K01AA1", "2023-06-14", "2023-06-15"),
+                       ("NEWFUND", ["INF000K01AA1", "INF000K01BB9"], "2023-06-16", "2024-02-02"))
+    assert found["OLDFUND"]["security_id"] == found["NEWFUND"]["security_id"]
+    assert found["OLDFUND"]["current_symbol"] == "NEWFUND"
+
+
+def test_a_chain_of_renames_and_splits_is_one_security(securities):
+    # The first and last names never shared an ISIN; the middle one shared one with each.
+    found = securities(("FIRST", "INF000K01AA1", "2022-01-03"),
+                       ("MIDDLE", ["INF000K01AA1", "INF000K01BB9"], "2023-01-02"),
+                       ("LAST", ["INF000K01BB9", "INF000K01CC7"], "2024-01-01"),
+                       ("OTHERFUND", ["INF000K01DD5", "INF000K01EE3"], "2024-01-01"))
+    assert len({found[name]["security_id"] for name in ("FIRST", "MIDDLE", "LAST")}) == 1
+    assert (found["FIRST"]["current_symbol"], found["FIRST"]["symbols_used"]) == ("LAST", 3)
+    assert found["OTHERFUND"]["symbols_used"] == 1
 
 
 @pytest.mark.parametrize("one, other", [

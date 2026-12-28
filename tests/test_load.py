@@ -84,6 +84,15 @@ def test_newest_isin_is_kept(cursor, first, second):
     assert query(cursor, "SELECT isin FROM dim_instrument") == [("NEW",)]
 
 
+def test_every_isin_a_stock_has_had_is_remembered(cursor):
+    ids, isins = load.read_instruments(cursor)
+    for day, isin in ((date(2024, 12, 24), "OLD"), (DAY_1, "OLD"), (DAY_2, "NEW")):
+        load.load_day(cursor, stocks(day, isin), day, "CM", "udiff", ids, isins)
+    load.load_day(cursor, contracts(DAY_1), DAY_1, "FO", "udiff", ids, isins)       # futures and options have none
+    assert query(cursor, "SELECT symbol, i.isin FROM instrument_isin i JOIN dim_instrument USING (instrument_id) "
+                         "ORDER BY i.isin") == [("TATASTEEL", "NEW"), ("TATASTEEL", "OLD")]
+
+
 def test_files_to_load_skips_loaded_days_and_sorts_by_date(tmp_path):
     old_cm, old_fo = "cm05JUL2024bhav.csv.zip", "fo05JUL2024bhav.csv.zip"
     new_cm = "BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip"

@@ -95,6 +95,12 @@ def keep_latest_isins(cursor, trade_date: date, row_ids: list[int], file_isins: 
     isins.update(changed)
 
 
+def remember_isins(cursor, row_ids: list[int], file_isins: list) -> None:
+    """Keep every ISIN a stock has had. A share that was renamed and later split is linked by an old one."""
+    execute_values(cursor, "INSERT INTO instrument_isin (instrument_id, isin) VALUES %s ON CONFLICT DO NOTHING",
+                   [(i, isin) for i, isin in zip(row_ids, file_isins) if isin], page_size=5000)
+
+
 # ---------- loading one file ----------
 
 def load_day(cursor, df: pd.DataFrame, trade_date: date, segment: str, file_format: str,
@@ -106,6 +112,7 @@ def load_day(cursor, df: pd.DataFrame, trade_date: date, segment: str, file_form
     row_ids = [ids[key] for key in keys]
     if segment == "CM":
         keep_latest_isins(cursor, trade_date, row_ids, file_isins, isins)
+        remember_isins(cursor, row_ids, file_isins)
 
     # COPY sends all the rows in one go, far faster than one INSERT per row.
     table, columns = FACT_TABLES[segment]

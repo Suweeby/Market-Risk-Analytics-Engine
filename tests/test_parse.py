@@ -136,6 +136,12 @@ def test_fields_missing_from_the_old_format_are_null(parse_text):
     assert new["lot_size"].tolist() == [25, 175, 25]
 
 
+def test_open_interest_and_its_change_are_not_swapped(parse_text):
+    old, new = parse_text(OLD_FO).iloc[0], parse_text(NEW_FO).iloc[0]
+    assert (old["open_interest"], old["change_in_oi"]) == (14_171_325, -371_200)
+    assert (new["open_interest"], new["change_in_oi"]) == (14_239_275, 67_950)
+
+
 def test_expiry_is_the_contract_expiry_not_the_early_end(parse_text):
     assert parse_text(NEW_FO)["expiry_date"].iloc[1] == pd.Timestamp("2024-07-25")
 

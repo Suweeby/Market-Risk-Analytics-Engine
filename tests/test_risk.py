@@ -2,9 +2,11 @@
 
 Run from the project root:  python -m pytest tests/test_risk.py
 """
+import re
 from datetime import date
 from decimal import Decimal
 
+import pandas as pd
 import pytest
 
 from src.risk import history, portfolio
@@ -198,7 +200,10 @@ def test_prices_come_from_the_newest_day_and_saving_twice_changes_nothing(cursor
     for name in ("05_security_links.sql", "12_portfolio.sql"):
         create_views(cursor, name)
     nifty_put(FALLING, {(FEBRUARY, 19000): {MONDAY: 100}, (FEBRUARY, 18100): {TUESDAY: 120}})
-    cursor.execute("UPDATE fact_fno_daily SET lot_size = CASE WHEN trade_date = %s THEN 25 ELSE 50 END", (MONDAY,))
+    # In January 2025 NSE's lots really were 25 for the future and 75 for next month's put.
+    cursor.execute("""UPDATE fact_fno_daily f
+                      SET lot_size = CASE WHEN f.trade_date = %s THEN 50 WHEN d.instrument_type = 'FUTIDX' THEN 25 ELSE 75 END
+                      FROM dim_instrument d WHERE d.instrument_id = f.instrument_id""", (MONDAY,))
     for symbol, isin, closes in [("OLD", "INE222A01011", {MONDAY: 10}), ("ABC", "INE222A01011", {TUESDAY: 700.50}),  # renamed
                                  ("GOLDBEES", "INF204KB17I5", {MONDAY: 90, TUESDAY: 100})]:
         cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES (%s, 'EQ', %s) "
@@ -212,7 +217,7 @@ def test_prices_come_from_the_newest_day_and_saving_twice_changes_nothing(cursor
     assert str(as_of) == TUESDAY
     assert {name: (q.price, q.moves_with, q.lot_size) for name, q in quotes.items()} == {
         "ABC": (Decimal("700.50"), Decimal("700.50"), None), "GOLDBEES": (100, 100, None),
-        "NIFTY FUT": (19000, 19000, 50), "NIFTY PUT": (120, 19000, 50)}
+        "NIFTY FUT": (19000, 19000, 25), "NIFTY PUT": (120, 19000, 75)}
 
     positions = portfolio.build_positions(PLAN, quotes, as_of)
     assert portfolio.replace_table(cursor, positions) == portfolio.replace_table(cursor, positions) == 5
@@ -230,13 +235,14 @@ TWO_PUTS = {(FEBRUARY, 19000): {MONDAY: 100, TUESDAY: 500}, (FEBRUARY, 18100): {
 def replay(cursor, nifty_put):
     """Replay a small portfolio (exposures 1000, 500, -2000 and 3000) and return the cursor.
 
-    share: {day: close} for ABC. Leave a day out and ABC didn't trade that day.
+    share:   {day: close} for ABC. Leave a day out and ABC didn't trade that day.
+    futures: {expiry: {day: price}}
     """
     for name in ("05_security_links.sql", "07_adjusted_prices.sql", "08_daily_returns.sql", "12_portfolio.sql", "13_portfolio_pnl.sql"):
         create_views(cursor, name)
 
-    def add(share: dict, as_of: str = WEDNESDAY):
-        nifty_put(THREE_DAYS, TWO_PUTS)
+    def add(share: dict, as_of: str = WEDNESDAY, futures: dict = THREE_DAYS):
+        nifty_put(futures, TWO_PUTS)
         for symbol, isin, closes in [("ABC", "INE111A01011", share), ("OTHER", "INE333A01011", {MONDAY: 10, TUESDAY: 99}),
                                      ("GOLDBEES", "INF204KB17I5", {MONDAY: 50, TUESDAY: 51, WEDNESDAY: 51})]:
             cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES (%s, 'EQ', %s) "
@@ -279,6 +285,15 @@ def test_each_day_starts_from_the_same_exposure(replay):
     assert day_totals(replay(ABC))[WEDNESDAY]["shares_pnl"] == 100
 
 
+def test_the_switch_to_the_next_future_is_not_a_profit(replay):
+    # The January future expires on Wednesday, so the replay moves to February's, which costs 1000 more.
+    futures = {WEDNESDAY: {MONDAY: 20000, TUESDAY: 19000, WEDNESDAY: 18000},
+               FEBRUARY: {MONDAY: 21000, TUESDAY: 20000, WEDNESDAY: 19000}}
+    days = day_totals(replay(ABC, futures=futures))
+    assert days[TUESDAY]["future_pnl"] == 100           # January's: 20000 to 19000, and we sold 2000 of it
+    assert days[WEDNESDAY]["future_pnl"] == 100         # February's: 20000 to 19000, not 19000 (January's) to 19000
+
+
 def test_a_position_without_a_move_empties_the_total(replay):
     cursor = replay({MONDAY: 100, TUESDAY: 90})
     wednesday = day_totals(cursor)[WEDNESDAY]
@@ -298,6 +313,21 @@ def test_python_reads_the_same_totals(replay):
     assert set(rows.holding) == {"ABC", "GOLDBEES", "NIFTY FUT", "NIFTY PUT"}       # no cash, no OTHER
     for column in ("holding", "kind", "sector"):
         assert history.daily_table(rows, column).sum(axis=1).tolist() == pytest.approx(totals)
+
+
+def test_the_printed_total_adds_up_all_four_kinds(capsys):
+    lakhs = {MONDAY: {"share": -5, "gold": 1, "future": 2, "put": 0.5}, TUESDAY: {"share": 4, "gold": 1, "future": -2, "put": -0.5}}
+    history.show(pd.DataFrame([(day, kind, kind, kind, amount * history.LAKH) for day, kinds in lakhs.items()
+                               for kind, amount in kinds.items()], columns=["trade_date", "holding", "kind", "sector", "pnl"]))
+    printed = capsys.readouterr().out
+
+    def numbers_after(label: str) -> list[float]:
+        return [float(number) for number in re.search(rf"^{label} +(.+)$", printed, re.MULTILINE)[1].split()]
+
+    for day, kinds in lakhs.items():
+        assert numbers_after(day) == [sum(kinds.values()), *kinds.values()]     # total, shares, gold, future, put
+    assert numbers_after("Worst day") == [-1.5, -4]                             # with hedges, without hedges
+    assert numbers_after("Best day") == [2.5, 5]
 
 
 def test_an_empty_portfolio_is_explained(replay):

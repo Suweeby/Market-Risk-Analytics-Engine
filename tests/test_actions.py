@@ -2,6 +2,7 @@
 
 Run from the project root:  python -m pytest tests/test_actions.py
 """
+import csv
 import zipfile
 from datetime import date
 
@@ -29,6 +30,9 @@ FRIDAY, MONDAY, TUESDAY = date(2024, 10, 25), date(2024, 10, 28), date(2024, 10,
     ("FVSPLT FRMRS 10 TO RE 1", "split", 0.1),
     ("FV SPLT FRM RS 10 TO 5", "split", 0.5),
     ("FV SPLT FRM RS 177.27 TO", "split", None),        # NSE cut the text off
+    ("CNSLDATN RE 1 TO RS 10", "split", 10),            # a consolidation: ten shares become one
+    ("CNSLDATNRE1 TO RS10", "split", 10),
+    ("CNSLDATNRS10 TO RS1000", "split", 100),
     ("DEMERGER", "demerger", None),
     ("RIGHTS 1:4 @ PRM RS 21/-", "rights", None),
     ("RGHTS 1:3 PRM RS 5", "rights", None),
@@ -71,6 +75,17 @@ def test_both_date_styles_are_read_and_other_series_skipped(tmp_path):
                                          ("TCS", date(2025, 11, 14), "DIV - RS 2,50 PER SH")]
 
 
+def test_the_record_date_is_used_when_a_consolidation_or_demerger_has_no_ex_date(tmp_path):
+    path = write_report(tmp_path, MONDAY, HEADER,
+                        "BE,KAUSHALYA,A name,29/10/2024,,,,,,CNSLDATNRS10 TO RS1000",
+                        "EQ,HINDWAREAP,A name,2024-10-29,,,,,,MERGER/DEMERGER",
+                        "EQ,POWERMECH,Date not final,29/10/2024,,,,,,BONUS 1:1",
+                        "EQ,VERTOZ,Both dates,30/10/2024,,,29/10/2024,,,CNSLDATNRE1 TO RS10")
+    assert actions.read_report(path) == [("KAUSHALYA", TUESDAY, "CNSLDATNRS10 TO RS1000"),
+                                         ("HINDWAREAP", TUESDAY, "MERGER/DEMERGER"),
+                                         ("VERTOZ", TUESDAY, "CNSLDATNRE1 TO RS10")]
+
+
 def test_an_empty_file_is_not_an_error(tmp_path):
     assert actions.read_report(write_report(tmp_path, MONDAY, "")) == []
 
@@ -88,6 +103,21 @@ def test_only_actions_still_listed_just_before_the_day_are_kept():
 def test_an_empty_report_does_not_cancel_anything():
     real = ("REAL", TUESDAY, "BONUS 1:1")
     assert actions.confirmed({FRIDAY: [real], MONDAY: [], TUESDAY: [("X", TUESDAY, "DEMERGER")]})[0] == real
+
+
+def test_wording_nobody_has_seen_is_reported(tmp_path, capsys):
+    line = "EQ,{0},A name,29/10/2024,,,{1},,,{2}"
+    write_report(tmp_path / "pr", MONDAY, HEADER,
+                 line.format("NEWWORD", "", "SHARES COMBINED 10:1"),        # no ex-date either
+                 line.format("MIXED", "29/10/2024", "CONSO/CAP RED"),
+                 line.format("HIDDEN", "29/10/2024", "DIV RS 5/FVSPLT RS10 TO RS2"),
+                 line.format("KNOWN", "29/10/2024", "BONUS 1:1"), line.format("DULL", "29/10/2024", "AGM/DIV-2.7/SPLDIV-1.5"),
+                 line.format("MEETING", "29/10/2024", "EXTRA- ORDINARY GENERAL M"),
+                 line.format("FREEPREF", "29/10/2024", "SCH AGMT-BONUS NCRPS 4:1"), line.format("GONE", "", "CAPITAL REDUCTION"))
+    write_report(tmp_path / "pr", TUESDAY, HEADER, line.format("X", "29/10/2024", "BUY BACK"))
+    assert [a.symbol for a in actions.read_all(tmp_path)] == ["KNOWN"]
+    reported = [text.split(": ")[1].split()[0] for text in capsys.readouterr().out.splitlines()]
+    assert reported == ["HIDDEN", "MIXED", "NEWWORD"]
 
 
 # ---------- rights issues NSE's list misses ----------
@@ -147,10 +177,22 @@ def test_a_demerger_is_estimated_from_prices_even_in_another_series(tmp_path):
     assert factors[("SUSPENDED", "demerger")] is None
 
 
+def test_a_demerged_share_that_stays_away_uses_its_first_day_back(tmp_path):
+    write_prices(tmp_path, FRIDAY, "BACK,EQ,190,200", "GONE,EQ,100,100")
+    write_prices(tmp_path, MONDAY, "OTHER,EQ,1,1")
+    write_prices(tmp_path, TUESDAY, "BACK,BE,150,155")
+    write_prices(tmp_path, date(2024, 10, 30), "BACK,BE,90,95")
+    found = actions.build_actions([("BACK", MONDAY, "DEMERGER"), ("GONE", MONDAY, "DEMERGER")], [], tmp_path)
+    assert {a.symbol: a.factor for a in found} == {"BACK": 0.75, "GONE": None}      # 150 / 200, not 90 / 200
+    assert found[0].ex_date == MONDAY
+
+
 def test_the_real_fixes_file_is_valid():
     fixes = actions.read_fixes()
     assert len({fix[:3] for fix in fixes}) == len(fixes)
     assert all(fix.kind in ("split", "bonus") and len(fix.source) > 20 for fix in fixes)
+    with actions.FIXES_FILE.open(newline="", encoding="utf-8") as f:        # a comma without quotes cuts a reason off
+        assert {len(row) for row in csv.reader(f)} == {5}
 
 
 def test_a_short_download_only_uses_the_fixes_of_its_own_days(tmp_path):

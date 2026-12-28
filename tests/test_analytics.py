@@ -362,10 +362,12 @@ def verdicts(cursor) -> dict[int, str]:
 
 @pytest.fixture
 def good_market(cursor, nifty_future, risk):
-    """Thirty days of a share, a fund, a share with a bonus on day 15, and the NIFTY future."""
+    """Thirty days of a share, a fund, a share with a bonus on day 15, one that was away while
+    100 of its shares became one, and the NIFTY future."""
     nifty_future(("2024-02-29", {str(day_number(i)): 200 + i % 2 for i in range(30)}))
-    risk({"ABC": zigzag(30), "NIFTYBEES": zigzag(30), "BONUS": [100] * 15 + [50] * 15},
-         ("BONUS", str(day_number(15)), "bonus", 0.5))
+    risk({"ABC": zigzag(30), "NIFTYBEES": zigzag(30), "BONUS": [100] * 15 + [50] * 15,
+          "MERGED": [1] * 10 + [None] * 5 + [100] * 15},
+         ("BONUS", str(day_number(15)), "bonus", 0.5), ("MERGED", str(day_number(11)), "split", 100))
     cursor.execute("""UPDATE fact_eq_daily f SET prev_close = x.last_close
                       FROM (SELECT trade_date, instrument_id, lag(close_price, 1, close_price)
                                    OVER (PARTITION BY instrument_id ORDER BY trade_date) AS last_close
@@ -396,6 +398,7 @@ def test_good_views_have_no_failures(good_market):
     (6, "UPDATE fact_eq_daily SET prev_close = prev_close * 1.01 WHERE trade_date = '2024-01-11'"),
     (8, "DELETE FROM fact_fno_daily WHERE trade_date = '2024-01-11'"),
     (9, "UPDATE fact_fno_daily SET settle_price = settle_price * 1.1 WHERE trade_date = '2024-01-11'"),
+    (12, "DELETE FROM corporate_action WHERE symbol = 'MERGED'"),
 ])
 def test_each_kind_of_bad_data_is_caught(good_market, check, damage):
     good_market.execute(damage)
@@ -417,5 +420,5 @@ def test_each_kind_of_wrong_view_is_caught(good_market, check, mistake):
 def test_a_rights_issue_is_known_not_a_failure(good_market):
     good_market.execute("INSERT INTO corporate_action VALUES ('ABC', '2024-01-11', 'rights', NULL, 'test')")
     found = verdicts(good_market)
-    assert found[12] == found[14] == "KNOWN"
+    assert found[13] == found[15] == "KNOWN"
     assert "FAIL" not in found.values()

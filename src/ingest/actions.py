@@ -3,14 +3,16 @@
 The factor is what older prices are multiplied by: 0.5 for a 1:1 bonus, 0.2 for a
 split from Rs 10 to Rs 2. sql/07_adjusted_prices.sql uses the factors.
 
-  split, bonus   the ratio NSE published
+  split, bonus   the ratio NSE published. A consolidation is a split in reverse: ten
+                 shares of Re 1 become one of Rs 10, so the factor is 10
   demerger       NSE publishes no ratio, so it is estimated: opening price on the
-                 day divided by the close before it
+                 day (or the first day back) divided by the close before it
   rights         stored without a factor: those prices are not adjusted. NSE's list misses
                  some, so the XR (ex-rights) mark in its daily price file counts too
 
 NSE's list has gaps and mistakes. action_fixes.csv (next to this file) corrects them;
-a line there without a factor removes a listed action.
+a line there without a factor removes a listed action. Wording this file doesn't know is
+printed, so a new kind of action can't slip through unseen.
 
 Run from the project root:
     python -m src.ingest.actions            (show what was found, changes nothing)
@@ -38,8 +40,13 @@ STOCK_SERIES = {"EQ", "BE", "BZ"}       # BE and BZ: the same shares under tradi
 
 NUMBER = r"(\d+(?:\.\d+)?)"
 SPLIT = re.compile(rf"F ?V ?SPLT ?(?:FRM)? ?RS ?{NUMBER} ?TO ?(?:R[SE])? ?{NUMBER}?")
+CONSOLIDATION = re.compile(rf"CNSLDATN ?R[SE] ?{NUMBER} ?TO ?(?:R[SE])? ?{NUMBER}?")
 BONUS = re.compile(r"(?:BONUS ?-?|ADD ISSUANCE) ?(\d+) ?: ?(\d+)")
 RIGHTS = re.compile(r"R(?:IGH?TS?|GH?TS?|HTS) ?-? ?\d")
+# Lines that never change the price basis. NCRPS: free preference shares. FIRST CL: a payment on partly paid shares.
+HARMLESS = re.compile(r"(?!.*(?:SPLI?T|BONUS ?-? ?\d|CNS|CONS)).*(?:DIV|DV|INTEREST|AGM\b|ANNUAL GENERAL|EO?GM|EXTRA\W*ORD|MERGER"
+                      r"|CAP(?:ITAL)? RED|BUY ?BACK|REDEMPTION|DELISTING|SUSPENSION|NCRPS|FIRST CL|CHANGE IN ATTRIBUTE)")
+DAYS_AWAY = 60          # how many trading days a share may stay away after its demerger
 
 
 class Action(NamedTuple):
@@ -52,10 +59,14 @@ class Action(NamedTuple):
 
 # ---------- understanding one line ----------
 
+def tidy(text: str) -> str:
+    return " ".join(text.upper().split())
+
+
 def parse_purpose(text: str) -> tuple[str, float | None] | None:
     """Turn NSE's wording into (kind, factor). None means it doesn't change the price basis."""
-    text = " ".join(text.upper().split())
-    if found := SPLIT.match(text):
+    text = tidy(text)
+    if found := SPLIT.match(text) or CONSOLIDATION.match(text):
         old, new = found.groups()       # new is missing when NSE's text is cut off
         return "split", round(float(new) / float(old), 10) if new else None
     if found := BONUS.match(text):
@@ -66,6 +77,11 @@ def parse_purpose(text: str) -> tuple[str, float | None] | None:
     if RIGHTS.match(text):
         return "rights", None
     return None
+
+
+def not_understood(listed: list[tuple[str, date, str]]) -> list[tuple[str, date, str]]:
+    """The lines a person should look at: neither read by parse_purpose nor known to be harmless."""
+    return sorted(line for line in listed if parse_purpose(line[2]) is None and not HARMLESS.match(tidy(line[2])))
 
 
 def rows_of(path: Path, file: str, containing: str = "") -> list[list[str]]:
@@ -80,15 +96,22 @@ def rows_of(path: Path, file: str, containing: str = "") -> list[list[str]]:
 
 
 def read_report(path: Path) -> list[tuple[str, date, str]]:
-    """Return (symbol, ex-date, purpose) for every share listed in one daily report."""
+    """Return (symbol, ex-date, purpose) for every share listed in one daily report.
+
+    For consolidations, demergers and mergers NSE often gives only the record date, so that one is
+    used: the share stops trading before it. A split, bonus or rights issue without an ex-date has
+    no final day yet, so it is skipped until NSE fills it in.
+    """
     listed = []
     for row in rows_of(path, "bc")[1:]:
         if len(row) < 10:       # a blank line, or an empty file
             continue
-        series, symbol, ex_date = row[0].strip(), row[1].strip(), row[6].strip()
+        series, symbol, record_date, ex_date = (row[i].strip() for i in (0, 1, 3, 6))
+        purpose = ",".join(row[9:]).strip()             # a few purposes contain a comma
+        if not ex_date and not any(wording.match(tidy(purpose)) for wording in (SPLIT, BONUS, RIGHTS)):
+            ex_date = record_date
         if series in STOCK_SERIES and ex_date:
             style = "%d/%m/%Y" if "/" in ex_date else "%Y-%m-%d"        # changed on 13 Oct 2025
-            purpose = ",".join(row[9:]).strip()         # a few purposes contain a comma
             listed.append((symbol, datetime.strptime(ex_date, style).date(), purpose))
     return listed
 
@@ -142,17 +165,19 @@ def stock_prices(path: Path) -> dict[str, tuple[float, float]]:
 
 
 def demerger_factor(symbol: str, ex_date: date, others: float, raw_dir: Path = RAW_DIR) -> float | None:
-    """Opening price on the ex-date / close the day before. None if it didn't trade on both days.
+    """Opening price on the ex-date / close the day before. None if it didn't trade.
 
+    Some shares stay away for a few weeks after a demerger. Then the first day back counts.
     others is the factor of a split or bonus on the same day, which is taken out.
     """
     files = sorted((describe_file(path)[0], path) for path in (raw_dir / "cm").glob("*.zip"))
     i = bisect_left(files, (ex_date,))
-    if i == 0 or i == len(files):
+    before = stock_prices(files[i - 1][1]).get(symbol) if i else None
+    if not before:
         return None
-    before = stock_prices(files[i - 1][1]).get(symbol)
-    after = stock_prices(files[i][1]).get(symbol)
-    if not before or not after:
+    days = (stock_prices(path).get(symbol) for _, path in files[i:i + DAYS_AWAY])     # read one by one, until it is found
+    after = next((prices for prices in days if prices), None)
+    if not after:
         return None
     return round(min(after[0] / before[1] / others, 1.0), 6)    # losing a business can't add value
 
@@ -212,7 +237,10 @@ def read_all(raw_dir: Path = RAW_DIR) -> list[Action]:
     # Only the fixes for days these reports cover, so a one-month download works too.
     fixes = [fix for fix in read_fixes() if min(reports) < fix.ex_date <= max(reports)]
     ex_rights = [(symbol, day) for day, path in paths.items() for symbol in read_ex_rights(path)]
-    return build_actions(confirmed(reports), fixes, raw_dir, ex_rights)
+    listed = confirmed(reports)
+    for symbol, day, purpose in not_understood(listed):
+        print(f"Wording not understood, please check: {symbol} {day} {purpose!r}")
+    return build_actions(listed, fixes, raw_dir, ex_rights)
 
 
 def replace_table(cursor, actions: list[Action]) -> int:

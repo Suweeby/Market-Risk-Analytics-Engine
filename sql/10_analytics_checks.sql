@@ -29,7 +29,23 @@ looked_at (symbol, trade_date) AS (VALUES
     ('ASTERDM',    DATE '2024-04-23'),      -- special dividend of Rs 118
     ('HNGSNGBEES', DATE '2024-04-29'),      -- one odd opening trade
     ('KEEPLEARN',  DATE '2024-05-15'),      -- rights issue while it was away for a day
-    ('CCAVENUE',   DATE '2026-10-19')       -- NSE had already adjusted its previous close
+    -- Over 5 times higher after a break, but no consolidation:
+    ('ACL',        DATE '2023-05-24'),      -- these four were relisted with a new ISIN, probably after
+    ('SICALLOG',   DATE '2023-10-27'),      --   a capital reduction (old shares cancelled, not combined)
+    ('SUMEETINDS', DATE '2025-07-03'),
+    ('UEL',        DATE '2026-02-01'),
+    ('CCCL',       DATE '2024-09-10'),      -- these two were away for over a year
+    ('ARIHANT',    DATE '2026-04-20'),
+    ('JAIBALAJI',  DATE '2023-11-07'),      -- the rest rose step by step outside series EQ,
+    ('DOLPHIN',    DATE '2024-04-15'),      --   which this database doesn't hold
+    ('E2E',        DATE '2024-07-16'),
+    ('DIACABS',    DATE '2024-09-30'),
+    ('THOMASCOTT', DATE '2024-10-07'),
+    ('ELECTHERM',  DATE '2024-11-11'),
+    ('SABTNL',     DATE '2025-01-13'),
+    ('S&SPOWER',   DATE '2025-01-20'),
+    ('BLUECHIP',   DATE '2025-05-05'),
+    ('KAVDEFENCE', DATE '2025-09-09')
 ),
 actions AS (
     SELECT s.security_id, a.ex_date, exp(sum(ln(a.factor))) AS factor, bool_or(a.factor IS NULL) AS not_adjusted
@@ -43,6 +59,7 @@ days AS MATERIALIZED (
            lag(t.day_no) OVER (PARTITION BY s.security_id ORDER BY t.day_no) AS last_day_no,
            f.open_price, f.close_price, f.prev_close,
            r.adj_close, r.log_return,
+           lag(r.adj_close) OVER (PARTITION BY s.security_id ORDER BY t.day_no) AS last_adj_close,
            exp(r.log_return::float8) - 1 AS daily_return,       -- float8: much faster than exact decimals
            r.vol_20d, r.vol_60d, r.vol_250d, r.peak_close, r.drawdown, r.worst_drawdown,
            a.ex_date, a.factor, coalesce(a.not_adjusted, FALSE) AS not_adjusted,
@@ -61,6 +78,9 @@ flags AS (
                AND coalesce(daily_return, open_price / prev_close / factor - 1) NOT BETWEEN -0.25 AND 0.25 AS wrong_factor,
            ex_date IS NULL AND NOT looked_at AND day_no - last_day_no <= 20
                AND open_price < 0.79 * prev_close                                     AS unlisted_drop,
+           -- A consolidation: 100 shares become one at 100 times the price, often after weeks away. Compared with
+           -- our own last close, because NSE has already adjusted its previous close by then.
+           NOT looked_at AND open_price / close_price * adj_close > 5 * last_adj_close    AS unlisted_rise,
            -- NSE publishes the previous close itself. Our returns never used it.
            ex_date IS NULL AND abs(daily_return - (close_price / prev_close - 1)) > 0.0001 AS not_like_nse,
            log_return IS NOT NULL
@@ -75,6 +95,7 @@ flags AS (
 shares AS (
     SELECT count(*) FILTER (WHERE wrong_factor)  AS wrong_factor,  min(place) FILTER (WHERE wrong_factor)  AS wrong_factor_eg,
            count(*) FILTER (WHERE unlisted_drop) AS unlisted_drop, min(place) FILTER (WHERE unlisted_drop) AS unlisted_drop_eg,
+           count(*) FILTER (WHERE unlisted_rise) AS unlisted_rise, min(place) FILTER (WHERE unlisted_rise) AS unlisted_rise_eg,
            count(*) FILTER (WHERE not_like_nse)  AS not_like_nse,  min(place) FILTER (WHERE not_like_nse)  AS not_like_nse_eg,
            count(*) FILTER (WHERE false_return)  AS false_return,  min(place) FILTER (WHERE false_return)  AS false_return_eg,
            count(*) FILTER (WHERE impossible)    AS impossible,    min(place) FILTER (WHERE impossible)    AS impossible_eg,
@@ -139,10 +160,11 @@ LATERAL (VALUES
     ( 9, 'NIFTY',   'Future and NIFTYBEES over 4% apart in a day',   n.far_from_fund,   FALSE, 'A wrong price, or a bad switch between contracts', NULL),
     (10, 'risk',    'Impossible volatility or drawdown',             s.impossible,      FALSE, 'The view is wrong', s.impossible_eg),
     (11, 'risk',    'Newest day differs from a second calculation',  r.differs,         FALSE, 'The rolling windows are wrong', NULL),
-    (12, 'prices',  'Actions without a factor',                      u.n,               TRUE,  'Rights issues, mostly: that day has no return', NULL),
-    (13, 'prices',  'Share back after over 250 trading days away',   s.long_away,       TRUE,  'A split in between can''t be seen: don''t use its drawdown', NULL),
-    (14, 'returns', 'Days without a return',                         s.no_return,       TRUE,  'First day, gap or rights issue: leave them out', NULL),
-    (15, 'returns', 'One-day moves over 21% after adjusting',        s.big_move,        TRUE,  'Real moves (03_validation.sql lists them) and special dividends', NULL),
-    (16, 'risk',    'Shares without a 250-day volatility today',     r.too_new,         TRUE,  'Under 225 returns in the last year', NULL)
+    (12, 'prices',  'Opened over 5 times higher, but nothing is listed', s.unlisted_rise, FALSE, 'NSE may have left out a consolidation: see action_fixes.csv', s.unlisted_rise_eg),
+    (13, 'prices',  'Actions without a factor',                      u.n,               TRUE,  'Rights issues, mostly: that day has no return', NULL),
+    (14, 'prices',  'Share back after over 250 trading days away',   s.long_away,       TRUE,  'A split in between can''t be seen: don''t use its drawdown', NULL),
+    (15, 'returns', 'Days without a return',                         s.no_return,       TRUE,  'First day, gap or rights issue: leave them out', NULL),
+    (16, 'returns', 'One-day moves over 21% after adjusting',        s.big_move,        TRUE,  'Real moves (03_validation.sql lists them) and special dividends', NULL),
+    (17, 'risk',    'Shares without a 250-day volatility today',     r.too_new,         TRUE,  'Under 225 returns in the last year', NULL)
 ) AS checks (check_no, area, check_name, found, known, note, example)
 ORDER BY check_no;

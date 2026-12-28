@@ -46,7 +46,7 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
   Use the views below, which adjust for splits, bonuses and demergers.
 - **Dividends and rights issues are not adjusted.** Returns are slightly too low on dividend days.
 - Demerger factors are estimates: that day's opening price divided by the close before it.
-- NSE's list of corporate actions has gaps. `src/ingest/action_fixes.csv` corrects 37 entries, each with its evidence.
+- NSE's list of corporate actions has gaps. `src/ingest/action_fixes.csv` corrects 34 entries, each with its evidence.
 - Data is end of day only. There are no intraday prices.
 - Lot size and underlying price exist only from 8 Jul 2024, when NSE changed its file format.
 - An option that did not trade keeps an old closing price. Its settlement price is the better value,

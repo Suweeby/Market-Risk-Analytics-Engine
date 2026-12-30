@@ -12,7 +12,7 @@ built on 5 years of NSE data.
 - [x] Module 1: Data ingestion, star schema and data checks
 - [x] Module 2: SQL analytics layer (adjusted prices, returns, volatility, drawdowns)
 - [x] Module 3: Risk engine (VaR, ES, GARCH, component VaR, PCA)
-- [ ] Module 4: VaR backtesting
+- [x] Module 4: VaR backtesting (Kupiec, Christoffersen, Basel traffic light)
 - [ ] Module 5: Stress testing and Greeks exposure
 - [ ] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
@@ -29,6 +29,7 @@ After loading new prices, run these in order:
 ```powershell
 python -m src.risk.portfolio --load     # buy the portfolio again at the newest prices
 python -m src.risk.daily_var --load     # work out its VaR (about a minute)
+python -m src.backtest.report --load    # test that VaR against what happened next
 ```
 
 ## The portfolio
@@ -44,6 +45,28 @@ A simulated ₹10 crore. The plan is `src/risk/portfolio.csv`, and `src/risk/por
 
 The shares were chosen in December 2026 from today's large companies. Companies that shrank or failed since 2021 are missing,
 so past results look better than a real portfolio's would have.
+
+## Did the VaR keep its promise?
+
+A 95% VaR should be passed on about 5 days in 100. `python -m src.backtest.report` compares every saved VaR with the next trading day,
+on 1,006 days from December 2022 to December 2026. The main VaR:
+
+| Question | Answer |
+|---|---|
+| Right number of losses past the 95% VaR? | 52, where 50 are right. Luck explains the difference (Kupiec test, p = 0.81) |
+| Past the 99% VaR? | 12, where 10 are right (p = 0.55) |
+| Does one bad day follow another? | No: 5.8% of the days after a bad day were bad too, and 5.1% of the others (Christoffersen test, p = 0.84) |
+| Is any single year odd? | No, luck can explain every year |
+| Basel traffic light | **Yellow**: 6 losses past the 99% VaR in the last 250 days, where 2 or 3 are right |
+| As bad as the ES said? | On the worst 2.5% of days the loss was 1.07 times the ES, and 1 is right |
+
+It is the only one of the 8 methods that passes every test, so it stays the main number. Read that with care:
+
+- **It is not fresh evidence.** The method was chosen after a trial on mostly the same days. Only new days can really test it.
+- **The 99% VaR has probably been a bit low in 2026.** A right one gets a count of 6 or more only about 4 times in 100.
+- **The 99% tests are weak.** They accept 5 to 16 losses, so a VaR that is really a 98% VaR would still pass about 1 time in 5.
+- **The ES check is a comparison, not a formal test.** That would need a 97.5% VaR for every day, which isn't saved.
+- **It is a replay of today's portfolio,** like the VaR itself.
 
 ## What the VaR can't tell you
 
@@ -91,18 +114,22 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 | `v_similar_put` | The daily move of a put like the one in the portfolio: similar days left and strike. Days without one are marked |
 | `v_position_pnl` | What each of today's positions would have gained or lost on every past day |
 | `v_portfolio_pnl` | The same for the whole portfolio, one row per day |
+| `v_backtest` | Each saved VaR beside the profit of the next trading day, and whether the loss went past it |
 
-The table `daily_var` holds VaR and ES per day and method. `is_main` marks the number to report.
+The table `daily_var` holds VaR and ES per day and method. `backtest_result` holds the test results, one row per method.
+In both, `is_main` marks the number to report.
 
 Filter `v_daily_return` and `v_rolling_risk` by `current_symbol`: one share takes about a second, all of them over a minute.
 
-Three files check the numbers, and say PASS, FAIL or KNOWN for each check:
+Four files check the numbers, and say PASS, FAIL or KNOWN for each check:
 - `sql/03_validation.sql`: missing days and impossible prices in the loaded data. Duplicates need no check,
   because the database refuses them.
 - `sql/10_analytics_checks.sql`: the first five views above. For example, every return is compared with NSE's own
   "previous close", except on days with a corporate action. The views never use that price.
 - `sql/15_risk_checks.sql`: the put, the portfolio, the replay and the saved VaR. For example, the main VaR is worked out
   a second time in SQL, without the Python code.
+- `sql/17_backtest_checks.sql`: the backtest. Every test result is worked out a second time in SQL. It also warns when the main VaR
+  fails a test or its traffic light isn't green.
 
 ## Run it with Docker
 
@@ -129,7 +156,7 @@ docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/10_analytics_ch
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/15_risk_checks.sql
 ```
 
-VaR needs more than 250 days of prices, so one month is too short for it.
+VaR needs more than 250 days of prices, so one month is too short for it and for the backtest.
 
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.
 

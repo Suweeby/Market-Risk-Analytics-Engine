@@ -2,11 +2,14 @@
 
 Run from the project root:  python -m pytest tests/test_backtest.py
 """
+import re
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from psycopg2.extras import execute_values
 from scipy.stats import binom
 
 from src.backtest import report, stats
@@ -90,6 +93,116 @@ def test_the_real_replay_and_var_line_up(full_year):                            
     assert days.pnl.tolist() == pytest.approx(days.as_of.map(pnl.shift(-1)).tolist())
     assert days.past_var_95.tolist() == (-days.pnl > days.var_95).tolist()
 
+    assert report.replace_table(full_year, days) == 8                           # too few days for a traffic light: it stays empty
+    assert {no: result for no, (found, result) in verdicts(full_year).items() if no < 12} == dict.fromkeys(range(1, 12), "PASS")
+
+
+# ---------- the table backtest_result and 17_backtest_checks.sql ----------
+
+CHECKS = re.search(r"\\echo '===[^\n]*\n(.*)", Path("sql/17_backtest_checks.sql").read_text(encoding="utf-8"), re.DOTALL)[1]
+
+
+def verdicts(cursor) -> dict[int, tuple[int, str]]:
+    """Return {check number: (found, result)}."""
+    cursor.execute(CHECKS)
+    return {row[0]: (row[3], row[4]) for row in cursor.fetchall()}
+
+
+@pytest.fixture
+def two_years(cursor):
+    """522 weekdays with a right VaR (the main one), one too low, one too high, and one that drops after a bad day. The results are saved."""
+    create_views(cursor, "14_daily_var.sql")
+    cursor.execute("CREATE TABLE v_portfolio_pnl (trade_date DATE, pnl NUMERIC(16,2))")     # stands in for the replay
+    create_views(cursor, "16_backtest.sql")
+    cursor.execute("""UPDATE dim_date SET is_trading_day = TRUE
+                      WHERE trade_date BETWEEN '2023-01-02' AND '2024-12-31' AND extract(isodow FROM trade_date) < 6
+                      RETURNING trade_date""")
+    days = sorted(row[0] for row in cursor.fetchall())
+    profits = np.random.default_rng(27).normal(0, 1000, len(days)).tolist()
+    execute_values(cursor, "INSERT INTO v_portfolio_pnl VALUES %s", list(zip(days, profits)))
+    cursor.execute("""INSERT INTO daily_var
+                      SELECT trade_date, method, method = 'right', 1645 * times, 2326 * times, 2338 * times
+                      FROM v_portfolio_pnl CROSS JOIN (VALUES ('right', 1.0), ('low', 0.6), ('high', 1.6), ('slow', 1.2)) AS m (method, times);
+
+                      UPDATE daily_var SET var_95 = 300 FROM v_portfolio_pnl p
+                      WHERE method = 'slow' AND p.trade_date = as_of AND p.pnl < -var_95""")
+    report.replace_table(cursor, report.read_backtest(cursor))
+    return cursor
+
+
+def test_good_results_pass_every_check_and_saving_twice_changes_nothing(two_years):
+    assert verdicts(two_years) == {no: (0, "PASS") for no in range(1, 14)}
+    assert report.replace_table(two_years, report.read_backtest(two_years)) == 4
+    two_years.execute("SELECT method, is_main, days, number_95, grouping_95, passed_all, light FROM backtest_result ORDER BY es_ratio")
+    assert two_years.fetchall() == [("high", False, 521, "too high", "pass", False, "green"),
+                                    ("slow", False, 521, "pass", "grouped", False, "green"),
+                                    ("right", True, 521, "pass", "pass", True, "green"),
+                                    ("low", False, 521, "too low", "pass", False, "red")]
+
+
+def test_both_calculations_agree_on_the_borders_of_the_light(two_years):
+    for recent, light in [(4, "green"), (5, "yellow"), (9, "yellow"), (10, "red")]:
+        # The 251st newest day is a bad one too, but it no longer counts.
+        two_years.execute("""UPDATE v_portfolio_pnl p SET pnl = CASE WHEN days_back = 251 OR days_back %% 25 = 0 AND days_back <= 25 * %s THEN -99999 ELSE 0 END
+                             FROM (SELECT trade_date, row_number() OVER (ORDER BY trade_date DESC) AS days_back FROM v_portfolio_pnl) d
+                             WHERE d.trade_date = p.trade_date""", (recent,))
+        report.replace_table(two_years, report.read_backtest(two_years))
+        two_years.execute("SELECT light_exceptions, light FROM backtest_result WHERE is_main")
+        assert two_years.fetchone() == (recent, light)
+        assert verdicts(two_years)[9] == (0, "PASS")
+
+
+@pytest.mark.parametrize("check, damage", [
+    (1, "DELETE FROM v_portfolio_pnl WHERE trade_date = '2024-03-05'"),
+    (3, "DELETE FROM backtest_result WHERE method = 'low'"),
+    (3, "DELETE FROM daily_var WHERE method = 'high'"),
+    (4, "INSERT INTO daily_var VALUES ('2022-12-30', 'right', TRUE, 9, 9, 9); UPDATE dim_date SET is_trading_day = TRUE WHERE trade_date = '2022-12-30'"),
+    (4, "UPDATE backtest_result SET is_main = FALSE"),
+    (5, "UPDATE backtest_result SET exceptions_99 = exceptions_99 + 1 WHERE is_main"),
+    (5, "UPDATE v_portfolio_pnl SET pnl = -99999 WHERE trade_date = '2024-03-05'"),
+    (6, "UPDATE backtest_result SET kupiec_p_95 = kupiec_p_95 - 0.0001 WHERE is_main"),
+    (6, "UPDATE backtest_result SET number_99 = 'too high' WHERE method = 'low'"),
+    (7, "UPDATE backtest_result SET christoffersen_p_99 = christoffersen_p_99 - 0.0001 WHERE is_main"),
+    (7, "UPDATE backtest_result SET grouping_95 = 'grouped' WHERE is_main"),
+    (7, "UPDATE backtest_result SET both_p_95 = both_p_95 - 0.0001 WHERE is_main"),
+    (8, "UPDATE backtest_result SET odd_years = odd_years + 1 WHERE is_main"),
+    (9, "UPDATE backtest_result SET light_exceptions = light_exceptions + 1 WHERE is_main"),
+    (9, "UPDATE backtest_result SET light = 'yellow' WHERE method = 'low'"),
+    (9, "UPDATE backtest_result SET light = NULL, light_exceptions = NULL WHERE is_main"),
+    (10, "UPDATE backtest_result SET es_ratio = es_ratio + 0.001 WHERE is_main"),
+    (11, "UPDATE backtest_result SET passed_all = TRUE WHERE method = 'low'"),
+    (11, "UPDATE backtest_result SET both_p_99 = 0.01 WHERE is_main"),
+    (11, "UPDATE backtest_result SET odd_years = 1 WHERE is_main"),
+    (12, "UPDATE backtest_result SET grouping_99 = 'grouped' WHERE is_main"),
+    (12, "UPDATE backtest_result SET is_main = method = 'high' WHERE method <> 'low'"),
+])
+def test_each_kind_of_bad_result_is_caught(two_years, check, damage):
+    two_years.execute(damage)
+    assert verdicts(two_years)[check][1] == "FAIL"
+
+
+@pytest.mark.parametrize("right, wrong", [
+    ("lead(trade_date) OVER", "lead(trade_date, 2) OVER"),                      # judged by the day after tomorrow
+    ("r.pnl < -v.var_95 ", "r.pnl < -v.var_99 "),
+    ("d.next_day IS NOT NULL", "r.pnl IS NOT NULL AND d.as_of <> '2024-03-05'"),
+])
+def test_a_wrong_view_is_caught(two_years, right, wrong):
+    sql = re.sub(r"^\\.*$", "", Path("sql/16_backtest.sql").read_text(encoding="utf-8"), flags=re.MULTILINE)
+    assert sql.count(right) == 1
+    two_years.execute(sql.replace(right, wrong))
+    assert verdicts(two_years)[2][1] == "FAIL"
+
+
+@pytest.mark.parametrize("exceptions, light, result", [(4, "green", (0, "PASS")), (6, "yellow", (6, "KNOWN")), (10, "red", (10, "FAIL"))])
+def test_the_main_vars_light_is_a_warning_until_it_is_red(two_years, exceptions, light, result):
+    two_years.execute("UPDATE backtest_result SET light_exceptions = %s, light = %s WHERE is_main", (exceptions, light))
+    assert verdicts(two_years)[13] == result
+
+
+def test_without_a_var_there_is_nothing_to_check(backtest, cursor):
+    backtest({})
+    assert verdicts(cursor) == {no: (0, "PASS") for no in range(1, 14)}
+
 
 # ---------- src/backtest/stats.py ----------
 
@@ -159,6 +272,11 @@ def test_it_only_sees_the_very_next_day():
 def test_nothing_to_group_is_not_suspicious(past):
     assert stats.christoffersen(past) == pytest.approx(1, abs=0.1)
     assert stats.grouping_verdict(past) == "pass"
+
+
+@pytest.mark.parametrize("past", [[False], [True]])
+def test_a_single_day_has_no_day_after(past):
+    assert (stats.christoffersen(past), stats.grouping_verdict(past)) == (1, "pass")
 
 
 def test_a_good_var_is_rarely_called_grouped():
@@ -292,6 +410,24 @@ def test_the_methods_side_by_side(capsys):
     assert table.loc["good", "ES"] == pytest.approx((10 * 30 + 15 * 15) / 25 / 25)      # 25 worst days, and an ES of 25
     report.show(days)
     assert capsys.readouterr().out.endswith("\nPassed every test: good.\n")
+
+
+@pytest.mark.parametrize("per_year, pair_every, fails", [
+    ((17, 17, 13), 16, None),       # 50 bad days, 3 of them right after another one: passes everything
+    ((20, 20, 15), 7, "both"),      # 63, and 8 right after another one: each just passes, but not the two together
+    ((7, 20, 20), 16, "years"),     # 50 again, but far too few of them in 2021
+])
+def test_one_failed_test_is_enough(per_year, pair_every, fails):
+    bad = [first + (n + 1) * length // (count + 1) for first, length, count in zip((0, 365, 730), (365, 365, 270), per_year) for n in range(count)]
+    bad = sorted(bad + [day + 1 for day in bad[::pair_every]])
+    losses = np.zeros(1000)
+    losses[bad], losses[bad[::5]] = 15, 30                                      # every fifth one is past the 99% VaR too
+    days = made_up({date(2021, 1, 1) + timedelta(days=n): loss for n, loss in enumerate(losses)}, {"only": 10})
+    row = report.results(days.sample(frac=1, random_state=29)).iloc[0]          # the order of the rows must not matter
+    assert {row.number_95, row.number_99, row.grouping_95, row.grouping_99} == {"pass"}
+    assert (row.both_p_95 < 0.05, row.both_p_99 < 0.05, row.odd_years > 0) == (fails == "both", False, fails == "years")
+    assert row.passed_all == (fails is None)
+    assert (row.first_day, row.last_day, row.days) == (days.trade_date.min(), days.trade_date.max(), 1000)
 
 
 def test_nobody_passes(capsys):

@@ -7,10 +7,14 @@ Two tests (src/backtest/stats.py) then say whether luck can explain the differen
 how many there are, Christoffersen at whether they come one right after another. Then come the traffic
 light that bank regulators use, a check of the ES, and all methods side by side.
 
-Run from the project root (about 15 seconds, changes nothing):
-    python -m src.backtest.report
+Run from the project root (about 15 seconds). Do it after every  python -m src.risk.daily_var --load :
+    python -m src.backtest.report            (show the results, changes nothing)
+    python -m src.backtest.report --load     (also replace the table backtest_result)
 """
+import argparse
+
 import pandas as pd
+from psycopg2.extras import execute_values
 
 from src.backtest.stats import (LIGHT_DAYS, LUCK_LIMIT, both_tests, christoffersen, es_ratio, exceptions_in_window,
                                 grouping_verdict, kupiec, luck_range, next_days, traffic_light, verdict)
@@ -57,24 +61,49 @@ def odd_years(days: pd.DataFrame) -> pd.DataFrame:
         lambda counts: kupiec(counts.to_numpy(), length[counts.name], LEVELS["past_var_95"]) < LUCK_LIMIT)
 
 
-def side_by_side(days: pd.DataFrame) -> pd.DataFrame:
-    """Return every result in words, one row per method. `days` must be in date order."""
-    odd, rows = odd_years(days).sum(axis=1), {}
+def results(days: pd.DataFrame) -> pd.DataFrame:
+    """Return every result, one row per method, the main one first: the columns of the table backtest_result."""
+    days = days.sort_values("trade_date", kind="stable")
+    odd, rows = odd_years(days).sum(axis=1), []
     for method in exceptions(days).index:
         own = days[days.method == method]
-        tests = {}
+        row = {"method": method, "is_main": bool(own.is_main.iloc[0]),
+               "first_day": own.trade_date.iloc[0], "last_day": own.trade_date.iloc[-1], "days": len(own)}
+        passed = [odd[method] == 0]
         for level, share in LEVELS.items():
-            past = own[level].to_numpy()
-            tests[level] = [verdict(past.sum(), len(past), share), grouping_verdict(past),
-                            "pass" if both_tests(past, share) >= LUCK_LIMIT else "fail"]
+            past, end = own[level].to_numpy(), level[-3:]                       # _95 or _99
+            row |= {"exceptions" + end: int(past.sum()),
+                    "kupiec_p" + end: float(kupiec(past.sum(), len(past), share)), "number" + end: verdict(past.sum(), len(past), share),
+                    "christoffersen_p" + end: christoffersen(past), "grouping" + end: grouping_verdict(past),
+                    "both_p" + end: both_tests(past, share)}
+            passed += [row["number" + end] == "pass", row["grouping" + end] == "pass", row["both_p" + end] >= LUCK_LIMIT]
         light = exceptions_in_window(own.past_var_99.to_numpy())
-        number, in_a_row, both = tests["past_var_95"]
-        rows[method] = {"number": number, "in a row": in_a_row, "both": both,
-                        "each year": f"{odd[method]} odd" if odd[method] else "pass",
-                        "99% VaR": "pass" if set(tests["past_var_99"]) == {"pass"} else "fail",
-                        "light": traffic_light(light[-1]) if len(light) else "-",
-                        "ES": es_ratio(-own.pnl, own.es_975)}
-    return pd.DataFrame(rows).T
+        rows.append(row | {"odd_years": int(odd[method]), "passed_all": all(passed),
+                           "light_exceptions": int(light[-1]) if len(light) else None,
+                           "light": traffic_light(light[-1]) if len(light) else None,
+                           "es_ratio": es_ratio(-own.pnl, own.es_975)})
+    return pd.DataFrame(rows, dtype=object)         # object keeps Python's own numbers, which the database understands
+
+
+def replace_table(cursor, days: pd.DataFrame) -> int:
+    """Empty the table and fill it again. The caller commits, so it is all or nothing."""
+    table = results(days)
+    cursor.execute("DELETE FROM backtest_result")
+    execute_values(cursor, f"INSERT INTO backtest_result ({', '.join(table.columns)}) VALUES %s", table.to_numpy().tolist())
+    cursor.execute("SELECT count(*) FROM backtest_result")
+    return cursor.fetchone()[0]
+
+
+def side_by_side(days: pd.DataFrame) -> pd.DataFrame:
+    """Return the results in words, one row per method."""
+    table = results(days).set_index("method")
+    return pd.DataFrame({
+        "number": table.number_95, "in a row": table.grouping_95,
+        "both": ["pass" if p_value >= LUCK_LIMIT else "fail" for p_value in table.both_p_95],
+        "each year": [f"{odd} odd" if odd else "pass" for odd in table.odd_years],
+        "99% VaR": ["pass" if number == grouping == "pass" and p_value >= LUCK_LIMIT else "fail"
+                    for number, grouping, p_value in zip(table.number_99, table.grouping_99, table.both_p_99)],
+        "light": [light or "-" for light in table.light], "ES": table.es_ratio, "passed": table.passed_all})
 
 
 def show(days: pd.DataFrame) -> None:
@@ -183,15 +212,25 @@ def show_side_by_side(days: pd.DataFrame, marks: dict[str, str]) -> None:
     for method, row in table.iterrows():
         print(f"{method:28} {row['number']:>9} {row['in a row']:>10} {row['both']:>5} {row['each year']:>10} {row['99% VaR']:>8} "
               f"{row['light']:>7} {row['ES']:5.2f}" + marks.get(method, ""))
-    clean = table.index[(table[["number", "in a row", "both", "each year", "99% VaR"]] == "pass").all(axis=1)]
-    print(f"\nPassed every test: {'; '.join(clean) or 'none'}.")
+    print(f"\nPassed every test: {'; '.join(table.index[table.passed.astype(bool)]) or 'none'}.")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Compare every saved VaR with what happened the next day.")
+    parser.add_argument("--load", action="store_true", help="replace the table backtest_result")
+    args = parser.parse_args()
+
     connection = get_engine().raw_connection()
     try:
         with connection.cursor() as cursor:
-            show(read_backtest(cursor))
+            days = read_backtest(cursor)
+            show(days)
+            if not args.load:
+                print("\nNothing was saved. Add --load to put the results in the database.")
+                return
+            saved = replace_table(cursor, days)
+        connection.commit()
+        print(f"\nSaved {saved} rows in backtest_result.")
     finally:
         connection.close()
 

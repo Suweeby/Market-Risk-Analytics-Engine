@@ -82,7 +82,7 @@ def grouping_score(past: np.ndarray) -> float:
     bad, days = n.bad_again + n.bad_after_calm, n.after_bad + n.after_calm
     two_rates = (fit(n.bad_again, n.after_bad, n.bad_again / max(n.after_bad, 1))
                  + fit(n.bad_after_calm, n.after_calm, n.bad_after_calm / max(n.after_calm, 1)))
-    return max(2 * (two_rates - fit(bad, days, bad / days)), 0)
+    return max(2 * (two_rates - fit(bad, days, bad / max(days, 1))), 0)
 
 
 def christoffersen(past: np.ndarray) -> float:

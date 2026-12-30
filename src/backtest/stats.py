@@ -7,12 +7,32 @@ stranger, if nothing is wrong with the VaR. Toss a fair coin 10 times:
   9 heads     p = 0.02    a fair coin is this uneven 2 times in 100. Suspicious.
 
 Below 0.05 we stop believing in luck. A pass is not a proof: it only means that nothing was found.
+
+  kupiec           is the NUMBER of exceptions right?
+  christoffersen   is an exception more likely right after another one?
+  both_tests       the two questions together
 """
+from typing import NamedTuple
+
 import numpy as np
 from scipy.special import xlogy
 from scipy.stats import chi2
 
 LUCK_LIMIT = 0.05       # the usual line: luck does this less than 1 time in 20
+
+
+def fit(exceptions, days, rate):
+    """Return the log of how likely this count is with that rate. xlogy makes 0 x log(0) = 0, for a count of 0."""
+    return xlogy(exceptions, rate) + xlogy(days - exceptions, 1 - rate)
+
+
+# ---------- the right number? ----------
+
+def kupiec_score(exceptions, days: int, share: float):
+    """Return how much better the share that was really seen fits than the promised one. 0 = no better."""
+    exceptions = np.asarray(exceptions)
+    score = 2 * (fit(exceptions, days, exceptions / days) - fit(exceptions, days, share))
+    return np.maximum(score, 0)                     # rounding can make a perfect score -0.0000001
 
 
 def kupiec(exceptions, days: int, share: float):
@@ -22,14 +42,7 @@ def kupiec(exceptions, days: int, share: float):
     The better the second one fits, the higher the score and the smaller the p-value. Too many and too
     few exceptions both count as strange. `exceptions` can be one number or an array of them.
     """
-    exceptions = np.asarray(exceptions)
-
-    def fit(rate):
-        # The log of how likely this count is with that rate. xlogy makes 0 x log(0) = 0, for a count of 0.
-        return xlogy(exceptions, rate) + xlogy(days - exceptions, 1 - rate)
-
-    score = 2 * (fit(exceptions / days) - fit(share))
-    return chi2.sf(np.maximum(score, 0), df=1)      # rounding can make a perfect score -0.0000001
+    return chi2.sf(kupiec_score(exceptions, days, share), df=1)
 
 
 def luck_range(days: int, share: float) -> tuple[int, int]:
@@ -44,3 +57,49 @@ def verdict(exceptions: int, days: int, share: float) -> str:
     if kupiec(exceptions, days, share) >= LUCK_LIMIT:
         return "pass"
     return "too high" if exceptions < days * share else "too low"
+
+
+# ---------- one right after another? ----------
+
+class NextDays(NamedTuple):
+    after_bad: int          # days that came right after an exception
+    bad_again: int          # how many of those were an exception too
+    after_calm: int         # days that came right after a day without one
+    bad_after_calm: int     # how many of those were an exception
+
+
+def next_days(past: np.ndarray) -> NextDays:
+    """Count what happened on the day after. `past` is True for an exception, one value per trading day, oldest first."""
+    before, after = np.asarray(past, dtype=bool)[:-1], np.asarray(past, dtype=bool)[1:]
+    return NextDays(int(before.sum()), int((before & after).sum()), int((~before).sum()), int((~before & after).sum()))
+
+
+def grouping_score(past: np.ndarray) -> float:
+    """Return how much better two rates (after an exception, after a calm day) fit than one rate for every day."""
+    n = next_days(past)
+    bad, days = n.bad_again + n.bad_after_calm, n.after_bad + n.after_calm
+    two_rates = (fit(n.bad_again, n.after_bad, n.bad_again / max(n.after_bad, 1))
+                 + fit(n.bad_after_calm, n.after_calm, n.bad_after_calm / max(n.after_calm, 1)))
+    return max(2 * (two_rates - fit(bad, days, bad / days)), 0)
+
+
+def christoffersen(past: np.ndarray) -> float:
+    """Return the p-value for "yesterday's exception makes no difference today" (Christoffersen, 1998).
+
+    A good VaR rises after a bad day, so the next day is no more dangerous than any other. The test sees
+    only the very next day: exceptions that come a week apart, or all in one year, do not look grouped to it.
+    """
+    return float(chi2.sf(grouping_score(past), df=1))
+
+
+def grouping_verdict(past: np.ndarray) -> str:
+    """Return "pass", "grouped", or "spread out" when they avoid each other more than luck would."""
+    if christoffersen(past) >= LUCK_LIMIT:
+        return "pass"
+    n = next_days(past)
+    return "grouped" if n.bad_again / max(n.after_bad, 1) > n.bad_after_calm / max(n.after_calm, 1) else "spread out"
+
+
+def both_tests(past: np.ndarray, share: float) -> float:
+    """Return one p-value for the right number AND no grouping: the two scores added up."""
+    return float(chi2.sf(kupiec_score(np.sum(past), len(past), share) + grouping_score(past), df=2))

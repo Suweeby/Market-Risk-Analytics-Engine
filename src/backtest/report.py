@@ -3,18 +3,21 @@
 Every saved VaR is put beside what happened on the next trading day (sql/16_backtest.sql).
 A day that lost more than the VaR is an exception. Exceptions are not mistakes: a 95% VaR
 should have one on about 5 days in 100. Too many means it is too low, too few that it is too high.
-The Kupiec test (src/backtest/stats.py) then says whether luck can explain the difference.
+Two tests (src/backtest/stats.py) then say whether luck can explain the difference: Kupiec looks at
+how many there are, Christoffersen at whether they come one right after another.
 
 Run from the project root (about 15 seconds, changes nothing):
     python -m src.backtest.report
 """
 import pandas as pd
 
-from src.backtest.stats import LUCK_LIMIT, kupiec, luck_range, verdict
+from src.backtest.stats import (LUCK_LIMIT, both_tests, christoffersen, grouping_verdict, kupiec, luck_range,
+                                next_days, verdict)
 from src.db import get_engine
 from src.risk.history import LAKH
 
 LEVELS = {"past_var_95": 0.05, "past_var_99": 0.01}     # how often each line should be passed
+NAMES = {"past_var_95": "95% VaR", "past_var_99": "99% VaR"}
 
 
 def read_backtest(cursor) -> pd.DataFrame:
@@ -43,32 +46,64 @@ def exceptions_by_year(days: pd.DataFrame, level: str) -> pd.DataFrame:
 
 
 def show(days: pd.DataFrame) -> None:
+    days = days.sort_values("trade_date", kind="stable")
     main = days[days.is_main].set_index("trade_date")
     marks = {method: "   <- main" for method in main.method.unique()}
+    show_counts(days, main, marks)
+    show_kupiec(days, len(main), marks)
+    show_years(days, main, marks)
+    show_next_days(days, marks)
+    show_worst(main)
+
+
+def show_counts(days: pd.DataFrame, main: pd.DataFrame, marks: dict[str, str]) -> None:
     print(f"Days that lost more than the VaR said, out of {len(main):,} ({main.index[0]} to {main.index[-1]})\n")
     print(f"{'':28} {'past 95% VaR':>13} {'past 99% VaR':>13}")
     print(f"{'expected, if it is right':28} " + " ".join(f"{len(main) * share:13.1f}" for share in LEVELS.values()))
-    totals = exceptions(days)
-    for method, counts in totals.iterrows():
+    for method, counts in exceptions(days).iterrows():
         print(f"{method:28} " + " ".join(f"{count:13}" for count in counts) + marks.get(method, ""))
 
+
+def show_kupiec(days: pd.DataFrame, length: int, marks: dict[str, str]) -> None:
     print(f"\nIs the difference just luck? (Kupiec test)\n"
           f"The p-value is how often luck alone would be this far off. Below {LUCK_LIMIT} it is hard to believe in luck.\n")
-    print(f"{'':28} {'95% VaR':>16} {'99% VaR':>16}")
+    print(f"{'':28} " + " ".join(f"{name:>16}" for name in NAMES.values()))
     print(f"{'exceptions luck can explain':28} " + " ".join(
-        f"{'{} to {}'.format(*luck_range(len(main), share)):>16}" for share in LEVELS.values()))
-    for method, counts in totals.iterrows():
-        results = [(kupiec(counts[level], len(main), share), verdict(counts[level], len(main), share)) for level, share in LEVELS.items()]
+        f"{'{} to {}'.format(*luck_range(length, share)):>16}" for share in LEVELS.values()))
+    for method, counts in exceptions(days).iterrows():
+        results = [(kupiec(counts[level], length, share), verdict(counts[level], length, share)) for level, share in LEVELS.items()]
         print(f"{method:28} " + " ".join(f"{p_value:7.3f} {result:>8}" for p_value, result in results) + marks.get(method, ""))
 
+
+def show_years(days: pd.DataFrame, main: pd.DataFrame, marks: dict[str, str]) -> None:
+    share = LEVELS["past_var_95"]
     by_year = exceptions_by_year(days, "past_var_95")
     length = pd.to_datetime(main.index.to_series()).dt.year.value_counts()[by_year.columns]
-    print(f"\n{'Past the 95% VaR, by year':28} " + " ".join(f"{year:6}" for year in by_year.columns))
-    print(f"{'days':28} " + " ".join(f"{count:6}" for count in length))
-    print(f"{'expected, if it is right':28} " + " ".join(f"{count * LEVELS['past_var_95']:6.1f}" for count in length))
+    print(f"\n{'Past the 95% VaR, by year':28} " + " ".join(f"{year:6} " for year in by_year.columns))
+    print(f"{'days':28} " + " ".join(f"{count:6} " for count in length))
+    print(f"{'expected, if it is right':28} " + " ".join(f"{count * share:6.1f} " for count in length))
     for method, counts in by_year.iterrows():
-        print(f"{method:28} " + " ".join(f"{count:6}" for count in counts) + marks.get(method, ""))
+        stars = ["*" if kupiec(count, year_days, share) < LUCK_LIMIT else " " for count, year_days in zip(counts, length)]
+        print(f"{method:28} " + " ".join(f"{count:6}{star}" for count, star in zip(counts, stars)) + marks.get(method, ""))
+    print("* luck can't explain that year (Kupiec test). About 1 number in 20 gets a star by luck.")
 
+
+def show_next_days(days: pd.DataFrame, marks: dict[str, str]) -> None:
+    print("\nIs the day after a bad day more dangerous? (Christoffersen test)\n"
+          "A bad day is one that lost more than the VaR. A good VaR rises after it, so the next day is like any other.\n"
+          "The last column asks both questions at once: the right number of bad days, and not one right after another.\n\n"
+          "How often the next day was bad too:")
+    for level, share in LEVELS.items():
+        print(f"\n{NAMES[level]:28} {'after a bad day':>17} {'after a calm day':>17} {'p-value':>10} {'both questions':>23}")
+        for method in exceptions(days).index:
+            past = days.loc[days.method == method, level].to_numpy()
+            n, both = next_days(past), both_tests(past, share)
+            print(f"{method:28} {f'{n.bad_again} of {n.after_bad}':>9} {n.bad_again / max(n.after_bad, 1):7.1%} "
+                  f"{n.bad_after_calm / max(n.after_calm, 1):17.1%} {christoffersen(past):10.3f} {grouping_verdict(past):<10} "
+                  f"{both:7.3f} {'pass' if both >= LUCK_LIMIT else 'fail'}" + marks.get(method, ""))
+
+
+def show_worst(main: pd.DataFrame) -> None:
     worst = (-main.pnl / main.var_95)[main.past_var_95].nlargest(5)
     if len(worst):
         print(f"\nThe main 95% VaR was furthest off on these days, in lakh rupees\n{'day':12} {'loss':>8} {'VaR':>8}")

@@ -120,6 +120,52 @@ def test_the_verdict_says_what_is_wrong(exceptions, result):
     assert stats.verdict(exceptions, 1006, 0.05) == result
 
 
+def bad_days(days: int, exceptions: int, pairs: int) -> np.ndarray:
+    """Return one True or False per day: this many exceptions, of which `pairs` come right after another one."""
+    runs = [[False, True, True]] * pairs + [[False, True]] * (exceptions - 2 * pairs)
+    past = [day for run in runs for day in run]
+    return np.array(past + [False] * (days - len(past)))
+
+
+@pytest.mark.parametrize("exceptions, pairs, share, grouping, both", [
+    (57, 4, 0.05, 0.61104, 0.69763), (59, 4, 0.05, 0.70981, 0.59194), (59, 3, 0.05, 0.84094, 0.62173),
+    (17, 0, 0.01, 0.45268, 0.13031), (12, 0, 0.01, 0.59695, 0.77597), (22, 0, 0.01, 0.32995, 0.0045645)])
+def test_christoffersen_gives_the_published_answers(exceptions, pairs, share, grouping, both):
+    """1,043 days, from https://www.mathworks.com/help/risk/varbacktest.cc.html"""
+    past = bad_days(1043, exceptions, pairs)
+    assert stats.christoffersen(past) == pytest.approx(grouping, rel=1e-4)
+    assert stats.both_tests(past, share) == pytest.approx(both, rel=1e-4)
+
+
+def test_the_day_after_is_counted():
+    assert stats.next_days([False, True, True, False, False, True]) == (2, 1, 3, 2)     # the last day has no day after
+    assert stats.next_days(bad_days(1043, 57, 4)) == (57, 4, 985, 53)
+
+
+def test_the_order_matters_even_when_the_number_is_right():
+    twos, far_apart = bad_days(1000, 50, 25), np.arange(1000) % 20 == 10
+    assert twos.sum() == far_apart.sum() == 50
+    assert (stats.grouping_verdict(twos), stats.grouping_verdict(far_apart)) == ("grouped", "spread out")
+    assert stats.both_tests(twos, 0.05) < 0.001 < stats.kupiec(50, 1000, 0.05)
+
+
+def test_it_only_sees_the_very_next_day():
+    all_in_one_year = np.array([False] * 750 + [False, True, False, False, False] * 50)
+    assert stats.grouping_verdict(all_in_one_year) != "grouped"                 # a limit of the test, so the report counts by year too
+
+
+@pytest.mark.parametrize("past", [[False] * 300, [True] * 300, [False] * 299 + [True]])
+def test_nothing_to_group_is_not_suspicious(past):
+    assert stats.christoffersen(past) == pytest.approx(1, abs=0.1)
+    assert stats.grouping_verdict(past) == "pass"
+
+
+def test_a_good_var_is_rarely_called_grouped():
+    chance = np.random.default_rng(20)
+    p_values = np.array([stats.christoffersen(chance.random(1006) < 0.05) for _ in range(2000)])
+    assert 0.03 < (p_values < 0.05).mean() < 0.08
+
+
 # ---------- src/backtest/report.py ----------
 
 def made_up(losses: dict[date, float], methods: dict[str, float]) -> pd.DataFrame:
@@ -148,7 +194,7 @@ def test_the_report(capsys):
     assert ["expected,", "if", "it", "is", "right", "0.2", "0.1"] in lines      # 5% and 1% of the 5 days
     assert ["steady", "2", "1", "<-", "main"] in lines
     assert ["days", "2", "3"] in lines
-    assert ["steady", "0", "2", "<-", "main"] in lines
+    assert ["steady", "0", "2*", "<-", "main"] in lines                         # luck can't explain 2 exceptions in 3 days
     assert lines[-2:] == [["2025-01-01", "30.00", "10.00", "3.0", "times", "the", "VaR"],
                           ["2025-01-02", "12.00", "10.00", "1.2", "times", "the", "VaR"]]
 
@@ -162,6 +208,17 @@ def test_the_report_says_which_method_is_not_just_unlucky(capsys):
     assert ["right", "0.773", "pass", "0.538", "pass", "<-", "main"] in lines               # 52 and 12 exceptions
     assert ["careful", "0.000", "too", "high", "0.000", "too", "high"] in lines             # 12 and 0
     assert ["careless", "0.000", "too", "low", "0.000", "too", "low"] in lines              # 100 and 52
+
+
+def test_the_report_looks_at_the_next_day(capsys):
+    past = bad_days(1043, 57, 4)
+    days = made_up({date(2023, 1, 1) + timedelta(days=n): 15 * bad for n, bad in enumerate(past)}, {"other": 5, "right": 10})
+    days["is_main"] = days.method == "right"
+    report.show(days.sample(frac=1, random_state=21))                           # the order of the rows must not matter
+    lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["right", "4", "of", "57", "7.0%", "5.4%", "0.611", "pass", "0.698", "pass", "<-", "main"] in lines
+    assert ["right", "0", "of", "0", "0.0%", "0.0%", "1.000", "pass", "0.000", "fail", "<-", "main"] in lines      # 99%: never passed
+    assert ["other", "4", "of", "57", "7.0%", "5.4%", "0.611", "pass", "0.000", "fail"] in lines                   # 99%: far too often
 
 
 def test_a_var_that_was_never_passed_has_no_worst_days(capsys):

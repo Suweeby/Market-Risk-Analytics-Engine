@@ -11,6 +11,7 @@ Below 0.05 we stop believing in luck. A pass is not a proof: it only means that 
   kupiec           is the NUMBER of exceptions right?
   christoffersen   is an exception more likely right after another one?
   both_tests       the two questions together
+  traffic_light    the simple rule that bank regulators use: count, and look up the colour
 """
 from typing import NamedTuple
 
@@ -103,3 +104,24 @@ def grouping_verdict(past: np.ndarray) -> str:
 def both_tests(past: np.ndarray, share: float) -> float:
     """Return one p-value for the right number AND no grouping: the two scores added up."""
     return float(chi2.sf(kupiec_score(np.sum(past), len(past), share) + grouping_score(past), df=2))
+
+
+# ---------- the traffic light ----------
+
+LIGHT_DAYS = 250        # about one year of trading
+
+
+def traffic_light(exceptions: int) -> str:
+    """Return Basel's colour for this many exceptions past the 99% VaR in 250 days.
+
+    About 2 or 3 are right. A good VaR has 5 or more about 11 times in 100, so yellow can be bad luck: it means
+    "explain them". It has 10 or more about 3 times in 10,000, so red means that the VaR is almost certainly too low.
+    Too FEW exceptions are always green. The rule only protects against a VaR that is too low.
+    """
+    return "green" if exceptions <= 4 else "yellow" if exceptions <= 9 else "red"
+
+
+def exceptions_in_window(past: np.ndarray) -> np.ndarray:
+    """Return the number of exceptions in every full 250 days, oldest first. The last one is about today."""
+    so_far = np.concatenate([[0], np.cumsum(past)])
+    return so_far[LIGHT_DAYS:] - so_far[:-LIGHT_DAYS]

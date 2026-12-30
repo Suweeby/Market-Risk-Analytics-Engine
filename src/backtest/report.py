@@ -4,15 +4,16 @@ Every saved VaR is put beside what happened on the next trading day (sql/16_back
 A day that lost more than the VaR is an exception. Exceptions are not mistakes: a 95% VaR
 should have one on about 5 days in 100. Too many means it is too low, too few that it is too high.
 Two tests (src/backtest/stats.py) then say whether luck can explain the difference: Kupiec looks at
-how many there are, Christoffersen at whether they come one right after another.
+how many there are, Christoffersen at whether they come one right after another. Last comes the traffic
+light that bank regulators use.
 
 Run from the project root (about 15 seconds, changes nothing):
     python -m src.backtest.report
 """
 import pandas as pd
 
-from src.backtest.stats import (LUCK_LIMIT, both_tests, christoffersen, grouping_verdict, kupiec, luck_range,
-                                next_days, verdict)
+from src.backtest.stats import (LIGHT_DAYS, LUCK_LIMIT, both_tests, christoffersen, exceptions_in_window, grouping_verdict,
+                                kupiec, luck_range, next_days, traffic_light, verdict)
 from src.db import get_engine
 from src.risk.history import LAKH
 
@@ -53,6 +54,7 @@ def show(days: pd.DataFrame) -> None:
     show_kupiec(days, len(main), marks)
     show_years(days, main, marks)
     show_next_days(days, marks)
+    show_light(days, main, marks)
     show_worst(main)
 
 
@@ -101,6 +103,28 @@ def show_next_days(days: pd.DataFrame, marks: dict[str, str]) -> None:
             print(f"{method:28} {f'{n.bad_again} of {n.after_bad}':>9} {n.bad_again / max(n.after_bad, 1):7.1%} "
                   f"{n.bad_after_calm / max(n.after_calm, 1):17.1%} {christoffersen(past):10.3f} {grouping_verdict(past):<10} "
                   f"{both:7.3f} {'pass' if both >= LUCK_LIMIT else 'fail'}" + marks.get(method, ""))
+
+
+def show_light(days: pd.DataFrame, main: pd.DataFrame, marks: dict[str, str]) -> None:
+    print(f"\nThe traffic light of bank regulators (Basel)\n"
+          f"Days in the last {LIGHT_DAYS} that lost more than the 99% VaR: 0 to 4 is green, 5 to 9 yellow, 10 or more red.")
+    if len(main) < LIGHT_DAYS:
+        print(f"It needs {LIGHT_DAYS} days, and there are {len(main)}.")
+        return
+    print(f"\n{'':28} {'now':>10} {'highest':>16} {'green':>9} {'yellow':>7} {'red':>7}  of the time")
+    for method in exceptions(days).index:
+        counts = exceptions_in_window(days.loc[days.method == method, "past_var_99"].to_numpy())
+        colours = [traffic_light(count) for count in counts]
+        print(f"{method:28} {counts[-1]:3} {colours[-1]:6} {counts.max():9} {traffic_light(counts.max()):6} "
+              + " ".join(f"{colours.count(colour) / len(colours):{width}.0%}" for colour, width in [("green", 9), ("yellow", 7), ("red", 7)])
+              + marks.get(method, ""))
+
+    colours = [traffic_light(count) for count in exceptions_in_window(main.past_var_99.to_numpy())]
+    same = next((back for back, colour in enumerate(reversed(colours)) if colour != colours[-1]), len(colours))
+    print(f"\nThe main VaR has been {colours[-1]} since {main.index[-same]}. The days that count today, in lakh rupees:")
+    recent = main.iloc[-LIGHT_DAYS:]
+    for day, row in recent[recent.past_var_99].iterrows():
+        print(f"{day!s:12} lost {-row.pnl / LAKH:6.2f}, VaR {row.var_99 / LAKH:6.2f}")
 
 
 def show_worst(main: pd.DataFrame) -> None:

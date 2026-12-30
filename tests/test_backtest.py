@@ -166,6 +166,25 @@ def test_a_good_var_is_rarely_called_grouped():
     assert 0.03 < (p_values < 0.05).mean() < 0.08
 
 
+def test_the_colours_are_basels():
+    """Basel's zones: a good VaR has this many or fewer in up to 95% (green), up to 99.99% (yellow) or more (red) of the cases."""
+    for exceptions in range(20):
+        chance = binom.cdf(exceptions, 250, 0.01)
+        assert stats.traffic_light(exceptions) == ("green" if chance <= 0.95 else "yellow" if chance <= 0.9999 else "red")
+    assert binom.sf(4, 250, 0.01) == pytest.approx(0.11, abs=0.005)             # the two chances in the function's description
+    assert binom.sf(9, 250, 0.01) == pytest.approx(0.0003, abs=0.0001)
+
+
+def test_every_250_days_are_counted():
+    past = np.zeros(300, dtype=bool)
+    past[[0, 249, 250, 299]] = True
+    counts = stats.exceptions_in_window(past)
+    assert len(counts) == 51                                                    # days 1 to 250, then 2 to 251, ... then 51 to 300
+    assert counts[[0, 1, 2, -1]].tolist() == [2, 2, 2, 3]
+    assert counts.tolist() == pd.Series(past).rolling(250).sum().dropna().tolist()
+    assert (len(stats.exceptions_in_window(past[:249])), len(stats.exceptions_in_window(past[:250]))) == (0, 1)
+
+
 # ---------- src/backtest/report.py ----------
 
 def made_up(losses: dict[date, float], methods: dict[str, float]) -> pd.DataFrame:
@@ -219,6 +238,27 @@ def test_the_report_looks_at_the_next_day(capsys):
     assert ["right", "4", "of", "57", "7.0%", "5.4%", "0.611", "pass", "0.698", "pass", "<-", "main"] in lines
     assert ["right", "0", "of", "0", "0.0%", "0.0%", "1.000", "pass", "0.000", "fail", "<-", "main"] in lines      # 99%: never passed
     assert ["other", "4", "of", "57", "7.0%", "5.4%", "0.611", "pass", "0.000", "fail"] in lines                   # 99%: far too often
+
+
+def test_the_report_shows_the_traffic_light(capsys):
+    losses = np.zeros(500)
+    losses[10:20], losses[[300, 310, 320, 330, 340, 499]] = 30, 25              # 10 in the first 250 days, 6 in the last 250
+    first = date(2023, 1, 1)
+    days = made_up({first + timedelta(days=n): loss for n, loss in enumerate(losses)}, {"right": 10, "careful": 14})
+    report.show(days.sample(frac=1, random_state=22))
+    printed = capsys.readouterr().out
+    rows = [line.split() for line in printed.splitlines()]
+    # Of the 251 windows, 11 hold all ten early losses (red) and 5 hold nine to five of them (yellow). It is yellow
+    # again from the fifth new loss (day 340), for 160 windows. The other 75 are green.
+    assert ["right", "6", "yellow", "10", "red", "30%", "66%", "4%", "<-", "main"] in rows
+    assert ["careful", "0", "green", "10", "red", "94%", "2%", "4%"] in rows    # its 99% VaR is 28, so only the 30s are past it
+    assert f"yellow since {first + timedelta(days=340)}." in printed
+    assert printed.count("lost  25.00, VaR  20.00") == 6 and "lost  30.00" not in printed
+
+
+def test_a_short_history_has_no_traffic_light(capsys):
+    report.show(made_up(LOSSES, {"steady": 10}))
+    assert "It needs 250 days, and there are 5." in capsys.readouterr().out
 
 
 def test_a_var_that_was_never_passed_has_no_worst_days(capsys):

@@ -26,6 +26,10 @@ services:
       - ./sql/07_adjusted_prices.sql:/docker-entrypoint-initdb.d/07_adjusted_prices.sql:ro
       - ./sql/08_daily_returns.sql:/docker-entrypoint-initdb.d/08_daily_returns.sql:ro
       - ./sql/09_rolling_risk.sql:/docker-entrypoint-initdb.d/09_rolling_risk.sql:ro
+      - ./sql/11_nifty_put.sql:/docker-entrypoint-initdb.d/11_nifty_put.sql:ro
+      - ./sql/12_portfolio.sql:/docker-entrypoint-initdb.d/12_portfolio.sql:ro
+      - ./sql/13_portfolio_pnl.sql:/docker-entrypoint-initdb.d/13_portfolio_pnl.sql:ro
+      - ./sql/14_daily_var.sql:/docker-entrypoint-initdb.d/14_daily_var.sql:ro
       # Never run by themselves. For the checks: psql -f /sql/03_validation.sql
       - ./sql:/sql:ro
     healthcheck:

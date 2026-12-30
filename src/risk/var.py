@@ -21,7 +21,7 @@ from scipy.stats import norm
 
 from src.db import get_engine
 from src.risk.history import LAKH, daily_table, read_history
-from src.risk.volatility import ewma_sizes, fit_garch, garch_sizes
+from src.risk.volatility import Garch, ewma_sizes, fit_garch, garch_sizes
 
 RECENT_DAYS = 250       # about one year of trading
 
@@ -70,10 +70,11 @@ def normal_row(usual_size: float) -> dict[str, float]:
     return {"95% VaR": normal_var(usual_size, 0.95), "99% VaR": normal_var(usual_size, 0.99), "97.5% ES": normal_es(usual_size, 0.975)}
 
 
-def risk_table(pnl: pd.Series) -> pd.DataFrame:
+def risk_table(pnl: pd.Series, garch: Garch | None = None) -> pd.DataFrame:
     """Return VaR and ES for daily profits listed oldest first, one row per method.
 
     With 250 days or fewer there is only the plain history: too little to learn how wildness changes.
+    GARCH is fitted to these days, unless a model is given.
     """
     rows = {f"All {len(pnl):,} days, historical": historical_row(pnl),
             f"All {len(pnl):,} days, normal": normal_row(pnl.std())}
@@ -81,7 +82,7 @@ def risk_table(pnl: pd.Series) -> pd.DataFrame:
         recent = pnl.iloc[-RECENT_DAYS:]
         rows |= {f"Last {RECENT_DAYS} days, historical": historical_row(recent),
                  f"Last {RECENT_DAYS} days, normal": normal_row(recent.std())}
-        for name, sizes in [("EWMA", ewma_sizes(pnl)), ("GARCH", garch_sizes(pnl, fit_garch(pnl)))]:
+        for name, sizes in [("EWMA", ewma_sizes(pnl)), ("GARCH", garch_sizes(pnl, garch or fit_garch(pnl)))]:
             rows |= {f"{name}, normal": normal_row(sizes[-1]),
                      f"{name}, filtered": historical_row(rescale_to_today(pnl, sizes))}
     return pd.DataFrame(rows).T

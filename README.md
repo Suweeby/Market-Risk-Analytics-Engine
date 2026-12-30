@@ -11,7 +11,7 @@ built on 5 years of NSE data.
 - [x] Project setup
 - [x] Module 1: Data ingestion, star schema and data checks
 - [x] Module 2: SQL analytics layer (adjusted prices, returns, volatility, drawdowns)
-- [ ] Module 3: Risk engine (VaR, ES, GARCH)
+- [x] Module 3: Risk engine (VaR, ES, GARCH, component VaR, PCA)
 - [ ] Module 4: VaR backtesting
 - [ ] Module 5: Stress testing and Greeks exposure
 - [ ] Module 6: Power BI dashboard
@@ -19,7 +19,17 @@ built on 5 years of NSE data.
 
 `python -m src.risk.var` shows one-day VaR and Expected Shortfall three ways: historical, with the bell curve, and filtered
 historical, which rescales every past day to today's volatility (EWMA or GARCH). `python -m src.risk.drivers` shows
-which holdings cause that risk and which common forces move them. The model's limits will be listed here at the end of Module 3.
+which holdings cause that risk and which common forces move them.
+
+**The main number is filtered historical VaR with EWMA.** `python -m src.risk.daily_var --load` saves it for every day since
+December 2022, with the other methods beside it, each worked out from the days before it only.
+
+After loading new prices, run these in order:
+
+```powershell
+python -m src.risk.portfolio --load     # buy the portfolio again at the newest prices
+python -m src.risk.daily_var --load     # work out its VaR (about a minute)
+```
 
 ## The portfolio
 
@@ -34,6 +44,20 @@ A simulated ₹10 crore. The plan is `src/risk/portfolio.csv`, and `src/risk/por
 
 The shares were chosen in December 2026 from today's large companies. Companies that shrank or failed since 2021 are missing,
 so past results look better than a real portfolio's would have.
+
+## What the VaR can't tell you
+
+- **It only knows the past five years.** The data starts in December 2021, so the crash of March 2020 isn't in it.
+  VaR is not the worst case either: on 1 day in 20 the loss should be bigger than the 95% VaR.
+- **It reacts, it doesn't predict.** EWMA follows the market, so the first wild day after a calm spell comes as a surprise.
+- **It is a replay of today's portfolio,** not a record of real trades. Trading costs, and having to sell when nobody is buying, are left out.
+- **The shares are survivors** (see above), so the losses of companies that failed are missing.
+- **99% VaR rests on about 13 days** out of 1,257, so it is much less certain than 95% VaR.
+- **The put is the weakest part.** On 70 of the 1,257 days NSE had no put like the one held, so a longer-dated one is replayed. On 582 of
+  the other days the put had traded under 100 lots, which makes its price less reliable. And on 118 days the replayed put lost more than
+  the one held is worth, because it was dearer. Capping those losses would lower the main 95% VaR by only about ₹3,000.
+- **Dividends are left out,** about 1.5% a year. That makes the VaR a few thousand rupees too high.
+- **The split between holdings uses all five years.** Lately gold has moved against the shares, so it helps more than its part suggests.
 
 ## The data
 
@@ -68,13 +92,17 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 | `v_position_pnl` | What each of today's positions would have gained or lost on every past day |
 | `v_portfolio_pnl` | The same for the whole portfolio, one row per day |
 
+The table `daily_var` holds VaR and ES per day and method. `is_main` marks the number to report.
+
 Filter `v_daily_return` and `v_rolling_risk` by `current_symbol`: one share takes about a second, all of them over a minute.
 
-Two files check the numbers, and say PASS, FAIL or KNOWN for each check:
+Three files check the numbers, and say PASS, FAIL or KNOWN for each check:
 - `sql/03_validation.sql`: missing days and impossible prices in the loaded data. Duplicates need no check,
   because the database refuses them.
 - `sql/10_analytics_checks.sql`: the first five views above. For example, every return is compared with NSE's own
   "previous close", except on days with a corporate action. The views never use that price.
+- `sql/15_risk_checks.sql`: the put, the portfolio, the replay and the saved VaR. For example, the main VaR is worked out
+  a second time in SQL, without the Python code.
 
 ## Run it with Docker
 
@@ -84,24 +112,29 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and G
 git clone https://github.com/Suweeby/Market-Risk-Analytics-Engine.git riskdesk
 cd riskdesk
 Copy-Item .env.example .env        # then open .env and set your own DB_PASSWORD
-docker compose up -d --wait        # start Postgres, create the price tables and the first five views
+docker compose up -d --wait        # start Postgres, create the tables and views
 docker compose run --rm app        # run the tests
 ```
 
-The portfolio table and the last four views are not created in Docker yet.
-
-Load one month of prices, then its splits and bonuses, and check both:
+Load one month of prices, then its splits and bonuses, buy the portfolio, and check everything:
 
 ```powershell
 docker compose run --rm app python -m src.ingest.download --start 2024-07-01 --end 2024-07-31
 docker compose run --rm app python -m src.ingest.load --start 2024-07-01 --end 2024-07-31
 docker compose run --rm app python -m src.ingest.download_actions --start 2024-07-01 --end 2024-07-31
 docker compose run --rm app python -m src.ingest.actions --load
+docker compose run --rm app python -m src.risk.portfolio --load
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/03_validation.sql
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/10_analytics_checks.sql
+docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/15_risk_checks.sql
 ```
 
+VaR needs more than 250 days of prices, so one month is too short for it.
+
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.
+
+The tables and views are created only in a new Docker database. If yours is older than this version, run the SQL files it misses, in order,
+for example `docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/11_nifty_put.sql`.
 
 `docker compose down` stops everything and keeps the data. Adding `-v` **deletes the Docker database**.
 

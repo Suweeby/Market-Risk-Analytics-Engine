@@ -5,14 +5,15 @@ Run from the project root:  python -m pytest tests/test_risk.py
 import re
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.risk import drivers, history, portfolio, var, volatility
+from src.risk import daily_var, drivers, history, portfolio, var, volatility
 from src.risk.portfolio import Position, Quote, Target
-from test_analytics import create_views
+from test_analytics import break_view, create_views
 
 
 # ---------- 11_nifty_put.sql ----------
@@ -476,6 +477,8 @@ def test_each_row_uses_its_own_estimate():
     for name, sizes in [("EWMA", volatility.ewma_sizes(pnl)), ("GARCH", garch)]:
         assert table.loc[f"{name}, normal", "95% VaR"] == pytest.approx(var.normal_var(sizes[-1], 0.95))
         assert table.loc[f"{name}, filtered", "99% VaR"] == pytest.approx(var.historical_var(var.rescale_to_today(pnl, sizes), 0.99))
+    given = volatility.Garch(base=4, react=0, keep=0)                   # a model that says 2 is usual, whatever happens
+    assert var.risk_table(pnl, given).loc["GARCH, normal", "95% VaR"] == pytest.approx(var.normal_var(2, 0.95))
 
 
 def test_a_long_report_says_how_wild_the_days_are_now(capsys):
@@ -595,3 +598,136 @@ def test_the_drivers_report(capsys):
     assert "move the 3 holdings, hedges left out? 1 of 3" in printed
     with pytest.raises(SystemExit, match="more than 250 days"):
         drivers.show(rows[rows.trade_date < 250])
+
+
+# ---------- src/risk/daily_var.py ----------
+
+def test_each_day_knows_only_the_days_before_it():
+    pnl = random_days(16, 262, 1)["S0"]
+    days, changed = daily_var.var_by_day(pnl), pnl.copy()
+    changed[258:] *= 20                                                 # a crash in the last four days
+    before, after = days.loc[:257], daily_var.var_by_day(changed).loc[:257]
+    pd.testing.assert_frame_equal(before, after)
+    assert days.index.unique("as_of").tolist() == list(range(250, 262))         # the 251st day is number 250
+    assert days.loc[(250, "All days, historical"), "95% VaR"] == var.historical_var(pnl[:251], 0.95)
+
+
+def test_the_newest_day_is_the_same_as_the_var_report():
+    pnl = random_days(17, 257, 1)["S0"]
+    newest, report = daily_var.var_by_day(pnl).loc[256], var.risk_table(pnl)
+    assert newest.to_numpy() == pytest.approx(report.to_numpy())
+    assert newest.index[0] == "All days, historical"                    # the report's name has the number of days in it
+
+
+def test_a_year_of_prices_is_needed():
+    with pytest.raises(SystemExit, match="more than 250 days"):
+        daily_var.var_by_day(random_days(18, 250, 1)["S0"])
+
+
+def test_the_main_number_is_shown_first(capsys):
+    pnl = random_days(19, 253, 1)["S0"] * history.LAKH
+    days = daily_var.var_by_day(pnl)
+    daily_var.show(days)
+    lines = capsys.readouterr().out.splitlines()
+    assert re.fullmatch(rf"EWMA, filtered +{days.loc[(252, 'EWMA, filtered'), '95% VaR'] / history.LAKH:.2f} .+<- main", lines[3])
+    assert sum("<- main" in line for line in lines) == 1
+
+
+# ---------- 14_daily_var.sql and 15_risk_checks.sql, on a year of made-up prices ----------
+
+RISK_CHECKS = re.search(r"\\echo '===[^\n]*\n(.*)", Path("sql/15_risk_checks.sql").read_text(encoding="utf-8"), re.DOTALL)[1]
+LAST_DAY = "2024-12-27"
+
+
+def risk_verdicts(cursor) -> dict[int, tuple[int, str]]:
+    """Return {check number: (found, result)}."""
+    cursor.execute(RISK_CHECKS)
+    return {row[0]: (row[3], row[4]) for row in cursor.fetchall()}
+
+
+@pytest.fixture
+def full_year(cursor):
+    """260 weekdays of a share, gold, and monthly NIFTY futures and puts. The portfolio and its VaR are saved by the real code."""
+    for name in ("05_security_links.sql", "06_nifty_future.sql", "07_adjusted_prices.sql", "08_daily_returns.sql",
+                 "11_nifty_put.sql", "12_portfolio.sql", "13_portfolio_pnl.sql", "14_daily_var.sql"):
+        create_views(cursor, name)
+    cursor.execute(f"""
+        UPDATE dim_date SET is_trading_day = TRUE
+        WHERE trade_date BETWEEN '2024-01-01' AND '{LAST_DAY}' AND extract(isodow FROM trade_date) < 6;
+
+        CREATE TABLE wave AS
+        SELECT trade_date, sin(1.3 * n) + cos(0.7 * n) AS up
+        FROM (SELECT trade_date, row_number() OVER (ORDER BY trade_date) AS n FROM dim_date WHERE is_trading_day) d;
+
+        INSERT INTO dim_instrument (symbol, instrument_type, isin)
+        VALUES ('ABC', 'EQ', 'INE111A01011'), ('GOLDBEES', 'EQ', 'INF204KB17I5');
+        INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type)
+        SELECT 'NIFTY', kind, month::date + 24, strike, side
+        FROM generate_series('2024-01-01'::date, '2025-03-01', '1 month') AS month,
+             (VALUES ('FUTIDX', NULL::numeric, NULL), ('OPTIDX', 19000, 'PE')) AS contract (kind, strike, side);
+
+        INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price)
+        SELECT trade_date, instrument_id, CASE symbol WHEN 'ABC' THEN 500 + 6 * up ELSE 60 + 0.3 * cos(100 * up) END
+        FROM wave CROSS JOIN dim_instrument WHERE instrument_type = 'EQ';
+        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume, lot_size)
+        SELECT trade_date, instrument_id, CASE instrument_type WHEN 'FUTIDX' THEN 20000 + 150 * up ELSE 100 - 30 * up END, 500, 65
+        FROM wave JOIN dim_instrument ON expiry_date BETWEEN trade_date AND trade_date + 90;
+
+        ANALYZE dim_date, dim_instrument, fact_eq_daily, fact_fno_daily""")      # the loader does this too; without it the views crawl
+    as_of, quotes = portfolio.read_quotes(cursor, PLAN)
+    portfolio.replace_table(cursor, portfolio.build_positions(PLAN, quotes, as_of))
+    save_var(cursor)
+    return cursor
+
+
+def save_var(cursor) -> int:
+    pnl = history.daily_table(history.read_history(cursor), "holding").sum(axis=1)
+    return daily_var.replace_table(cursor, daily_var.var_by_day(pnl))
+
+
+def test_a_good_year_has_no_failures_and_saving_twice_changes_nothing(full_year):
+    found = risk_verdicts(full_year)
+    assert {number for number, (_, result) in found.items() if result == "FAIL"} == set()
+    assert 0 < found[12][0] < 259                                       # both kinds of put were replayed, so both were checked
+    assert save_var(full_year) == 9 * 8                                 # 259 daily moves, so days 251 to 259
+    full_year.execute("SELECT DISTINCT method FROM daily_var WHERE is_main")
+    assert full_year.fetchall() == [("EWMA, filtered",)]
+
+
+@pytest.mark.parametrize("check, damage", [
+    (4, "UPDATE portfolio_position SET value = value + 1 WHERE kind = 'cash'"),
+    (4, "DELETE FROM portfolio_position"),
+    (5, "UPDATE fact_fno_daily SET lot_size = 60"),
+    (6, f"UPDATE fact_eq_daily SET close_price = close_price + 1 WHERE trade_date = '{LAST_DAY}'"),
+    (7, "UPDATE portfolio_position SET as_of = '2024-12-26'"),
+    (8, "DELETE FROM fact_eq_daily WHERE trade_date = '2024-06-12'"),
+    (10, "DELETE FROM daily_var WHERE as_of = '2024-12-20' AND method = 'GARCH, normal'"),
+    (10, "UPDATE daily_var SET is_main = FALSE WHERE as_of = '2024-12-20'"),
+    (10, f"DELETE FROM daily_var WHERE as_of = '{LAST_DAY}'"),
+    (11, "UPDATE daily_var SET es_975 = es_975 * 1.01 WHERE is_main"),
+    (11, "UPDATE portfolio_position SET exposure = exposure * 2 WHERE kind = 'share'"),     # a new portfolio, the old VaR
+])
+def test_each_kind_of_bad_risk_data_is_caught(full_year, check, damage):
+    full_year.execute(damage)
+    assert full_year.rowcount > 0, "the damage changed nothing"
+    assert risk_verdicts(full_year)[check][1] == "FAIL"
+
+
+@pytest.mark.parametrize("check, mistake", [
+    (1, dict(view="v_nifty_put", column="expiry_date", formula="expiry_date + 1")),
+    (2, dict(view="v_nifty_put", column="held_now", formula="settle_price + 1")),       # today's put, not yesterday's
+    (2, dict(view="v_nifty_put", column="daily_move", formula="daily_move * 1.01")),
+    (3, dict(view="v_similar_put", column="held_before", formula="(held_before + 1)::numeric(12,2)")),
+    (3, dict(view="v_similar_put", column="daily_move", formula="daily_move * 1.01")),
+    (9, dict(view="v_portfolio_pnl", column="pnl", formula="pnl + 1")),
+    (9, dict(view="v_portfolio_pnl", where="trade_date <> '2024-06-12'")),
+])
+def test_each_kind_of_wrong_risk_view_is_caught(full_year, check, mistake):
+    break_view(full_year, **mistake)
+    assert risk_verdicts(full_year)[check][1] == "FAIL"
+
+
+def test_a_short_download_has_no_var_to_check(full_year):
+    full_year.execute("DELETE FROM daily_var; UPDATE dim_date SET is_trading_day = FALSE WHERE trade_date < '2024-06-03'")
+    found = risk_verdicts(full_year)
+    assert found[10][1] == found[11][1] == "PASS"

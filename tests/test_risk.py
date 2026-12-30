@@ -9,8 +9,8 @@ from decimal import Decimal
 import pandas as pd
 import pytest
 
-from src.risk import history, portfolio
-from src.risk.portfolio import Quote, Target
+from src.risk import history, portfolio, var
+from src.risk.portfolio import Position, Quote, Target
 from test_analytics import create_views
 
 
@@ -335,3 +335,119 @@ def test_an_empty_portfolio_is_explained(replay):
     cursor.execute("DELETE FROM portfolio_position")
     with pytest.raises(SystemExit, match="src.risk.portfolio --load"):
         history.read_history(cursor)
+
+
+# ---------- v_similar_put, in 13_portfolio_pnl.sql ----------
+
+WEEKLY = "2025-02-06"
+
+
+@pytest.fixture
+def similar_put(cursor, nifty_put):
+    """Hold the January 19000 put, priced on Wednesday: 22 days left, 95% of its future. Read v_similar_put back by day."""
+    for name in ("05_security_links.sql", "07_adjusted_prices.sql", "08_daily_returns.sql", "12_portfolio.sql", "13_portfolio_pnl.sql"):
+        create_views(cursor, name)
+
+    def add(puts: dict, futures: dict | None = None) -> dict[str, dict]:
+        level = {MONDAY: 20000, TUESDAY: 20000, WEDNESDAY: 20000}
+        usual = {(FEBRUARY, 19000): {MONDAY: 200, TUESDAY: 300, WEDNESDAY: 300}}        # what v_nifty_put picks: +100
+        ours = {(JANUARY, 19000): {WEDNESDAY: 50}}
+        for contract, prices in puts.items():
+            ours[contract] = ours.get(contract, {}) | prices
+        nifty_put(futures or {JANUARY: level, FEBRUARY: level}, usual | ours)
+        cursor.execute("SELECT instrument_id FROM dim_instrument WHERE instrument_type = 'OPTIDX' AND expiry_date = %s "
+                       "AND strike_price = 19000", (JANUARY,))
+        portfolio.replace_table(cursor, [Position("NIFTY PUT", "put", "Index hedge", WEDNESDAY, cursor.fetchone()[0], 1, 50, 50, 20000)])
+        cursor.execute("SELECT * FROM v_similar_put ORDER BY trade_date")
+        names = [column[0] for column in cursor.description]
+        return {str(row[0]): dict(zip(names, row)) for row in cursor.fetchall()}
+
+    return add
+
+
+def test_a_put_like_ours_is_replayed_instead_of_the_usual_one(similar_put):
+    day = similar_put({(JANUARY, 19000): {MONDAY: 60, TUESDAY: 90}})[TUESDAY]
+    assert (day["is_similar"], str(day["expiry_date"]), day["days_left"]) == (True, JANUARY, 24)
+    assert (day["held_before"], day["held_now"]) == (60, 90)
+    assert float(day["daily_move"]) == pytest.approx(30 / 20000)        # not the usual put's 100
+
+
+def test_the_nearest_number_of_days_wins_then_the_nearest_strike(similar_put):
+    day = similar_put({(JANUARY, 18900): {MONDAY: 55, TUESDAY: 56}, (JANUARY, 19100): {MONDAY: 70, TUESDAY: 72},
+                       (JANUARY, 19000): {MONDAY: 60, TUESDAY: 90}, ("2025-01-23", 19000): {MONDAY: 30, TUESDAY: 31}})[TUESDAY]
+    assert (str(day["expiry_date"]), day["strike_price"]) == (JANUARY, 19000)       # 24 days beats 17; ours has 22
+
+
+def test_a_weekly_put_is_measured_against_the_price_between_two_futures(similar_put):
+    # The put expires a quarter of the way from the January future (20000) to the February one (20800), so NIFTY is worth
+    # 20200 on that date. 95% of it is 19190: strike 19200, not 19000 (95% of January's) or 19800 (95% of February's).
+    futures = {JANUARY: {MONDAY: 20000, TUESDAY: 20000, WEDNESDAY: 20000}, FEBRUARY: {MONDAY: 20800, TUESDAY: 20800, WEDNESDAY: 20800}}
+    day = similar_put({(WEEKLY, strike): {TUESDAY: 80, WEDNESDAY: 85} for strike in (19000, 19200, 19800)}, futures)[WEDNESDAY]
+    assert (day["is_similar"], str(day["expiry_date"]), day["strike_price"]) == (True, WEEKLY, 19200)
+
+
+@pytest.mark.parametrize("contract, prices", [
+    ((JANUARY, 18700), {MONDAY: 60, TUESDAY: 90}),              # 93.5%: more than 1% away from 95%
+    ((JANUARY, 19050), {MONDAY: 60, TUESDAY: 90}),              # an in-between strike
+    ((WEEKLY, 19000), {MONDAY: 60, TUESDAY: 90}),               # 31 days left: more than 8 away from 22
+    ((JANUARY, 19000), {MONDAY: (60, 0), TUESDAY: 90}),         # didn't trade on Monday
+    ((JANUARY, 19000), {MONDAY: 60}),                           # no price on Tuesday
+])
+def test_without_a_put_like_ours_the_usual_one_is_used_and_marked(similar_put, contract, prices):
+    day = similar_put({contract: prices})[TUESDAY]
+    assert (day["is_similar"], day["strike_price"]) == (False, None)
+    assert float(day["daily_move"]) == pytest.approx(100 / 20000)
+
+
+def test_the_replay_uses_the_similar_put_and_carries_the_mark(similar_put, cursor):
+    similar_put({(JANUARY, 19000): {MONDAY: 60, TUESDAY: 90, WEDNESDAY: (50, 0)}})
+    cursor.execute("UPDATE dim_date SET is_trading_day = TRUE WHERE trade_date IN (%s, %s, %s)", (MONDAY, TUESDAY, WEDNESDAY))
+    rows = history.read_history(cursor)
+    assert rows.pnl.tolist() == [30, -40]               # exposure 20000: one unit of the put, 60 to 90 to 50
+    assert rows.is_similar.tolist() == [True, True]
+
+
+# ---------- src/risk/var.py ----------
+
+LADDER = pd.Series(range(-50, 51))      # 101 days: one lost 50, one lost 49, ... one gained 50
+
+
+def test_historical_var_is_read_off_the_sorted_days():
+    assert var.historical_var(LADDER, 0.95) == pytest.approx(45)        # 5 of the 101 days lost more
+    assert var.historical_var(LADDER, 0.99) == pytest.approx(49)
+    assert var.historical_es(LADDER, 0.975) == pytest.approx(49.5)      # the worst 2.5% are two days: 50 and 49
+
+
+def test_a_worse_worst_day_moves_es_but_not_var():
+    crash = LADDER.replace(-50, -500)
+    assert var.historical_var(crash, 0.99) == var.historical_var(LADDER, 0.99)
+    assert var.historical_es(crash, 0.975) == pytest.approx((500 + 49) / 2)
+
+
+def test_normal_var_uses_the_one_sided_numbers():
+    days = pd.Series([-100.0, 0, 100])                                  # the usual size of a move is 100
+    assert var.normal_var(days, 0.95) == pytest.approx(164.5, abs=0.1)  # not 200
+    assert var.normal_var(days, 0.99) == pytest.approx(232.6, abs=0.1)
+    assert var.normal_es(days, 0.975) == pytest.approx(233.8, abs=0.1)
+
+
+def test_normal_var_ignores_the_average_profit():
+    assert var.normal_var(LADDER + 1000, 0.95) == pytest.approx(var.normal_var(LADDER, 0.95))
+
+
+def test_the_recent_rows_use_the_newest_days():
+    calm, wild = pd.Series([-1.0, 1.0] * 500), pd.Series([-10.0, 10.0] * 125)
+    table = var.risk_table(pd.concat([calm, wild], ignore_index=True))
+    assert list(table.index) == ["All 1,250 days, historical", "All 1,250 days, normal", "Last 250 days, historical", "Last 250 days, normal"]
+    assert table.loc["Last 250 days, historical", "95% VaR"] == 10
+    assert len(var.risk_table(wild)) == 2                               # 250 days or fewer: one period is enough
+
+
+def test_the_report_shows_both_portfolios_and_counts_the_unmatched_days(capsys):
+    lakhs = {"share": -8, "gold": 1, "future": 2, "put": 1}             # every day loses 4 with hedges, 7 without
+    var.show(pd.DataFrame([(day, kind, kind, kind, amount * history.LAKH, (day == MONDAY) if kind == "put" else None)
+                           for day in (MONDAY, TUESDAY, WEDNESDAY) for kind, amount in lakhs.items()],
+                          columns=["trade_date", "holding", "kind", "sector", "pnl", "is_similar"]))
+    printed = capsys.readouterr().out
+    assert re.findall(r"All 3 days, historical +(.+)", printed) == ["4.00      4.00      4.00", "7.00      7.00      7.00"]
+    assert "On 2 days no put like the one held" in printed

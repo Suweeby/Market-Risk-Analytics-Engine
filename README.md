@@ -17,7 +17,8 @@ built on 5 years of NSE data.
 - [ ] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
 
-There is no VaR yet. The limits of the VaR model will be listed here once Module 3 exists.
+`python -m src.risk.var` shows one-day VaR and Expected Shortfall, historical and with the bell curve. These are first numbers:
+the main VaR is chosen later in Module 3, and the model's limits will be listed here then.
 
 ## The portfolio
 
@@ -62,6 +63,7 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 | `v_rolling_risk` | Volatility over 20, 60 and 250 trading days, and drawdowns |
 | `v_nifty_future` | One continuous NIFTY future built from about 60 monthly contracts |
 | `v_nifty_put` | The daily move of a monthly NIFTY put about 5% below the market, chosen again at each close |
+| `v_similar_put` | The daily move of a put like the one in the portfolio: similar days left and strike. Days without one are marked |
 | `v_position_pnl` | What each of today's positions would have gained or lost on every past day |
 | `v_portfolio_pnl` | The same for the whole portfolio, one row per day |
 
@@ -85,7 +87,7 @@ docker compose up -d --wait        # start Postgres, create the price tables and
 docker compose run --rm app        # run the tests
 ```
 
-The portfolio table and the last three views are not created in Docker yet.
+The portfolio table and the last four views are not created in Docker yet.
 
 Load one month of prices, then its splits and bonuses, and check both:
 

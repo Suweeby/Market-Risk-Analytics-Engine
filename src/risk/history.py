@@ -14,13 +14,15 @@ LAKH = 100_000
 
 
 def read_history(cursor) -> pd.DataFrame:
-    """Return one row per position per day: trade_date, holding, kind, sector, pnl.
+    """Return one row per position per day: trade_date, holding, kind, sector, pnl, is_similar.
+
+    is_similar is only filled for the put: False on days without a put like the one held (v_similar_put).
 
     Refuses to continue when a position has no move on some day. Counting it as 0 would
     make the portfolio look safer than it is.
     """
-    cursor.execute("SELECT trade_date, holding, kind, sector, pnl FROM v_position_pnl ORDER BY trade_date, holding")
-    history = pd.DataFrame(cursor.fetchall(), columns=["trade_date", "holding", "kind", "sector", "pnl"])
+    cursor.execute("SELECT trade_date, holding, kind, sector, pnl, is_similar FROM v_position_pnl ORDER BY trade_date, holding")
+    history = pd.DataFrame(cursor.fetchall(), columns=["trade_date", "holding", "kind", "sector", "pnl", "is_similar"])
     if history.empty:
         raise SystemExit("There is no portfolio to replay. Run  python -m src.risk.portfolio --load  first.")
     holes = history[history.pnl.isna()]

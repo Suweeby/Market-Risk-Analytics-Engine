@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.risk import history, portfolio, var, volatility
+from src.risk import drivers, history, portfolio, var, volatility
 from src.risk.portfolio import Position, Quote, Target
 from test_analytics import create_views
 
@@ -523,3 +523,75 @@ def test_garch_finds_the_numbers_a_market_was_made_with():
     model = volatility.fit_garch(pd.Series(moves) * 100_000)                # in rupees the squares are huge
     assert (model.react, model.keep) == (pytest.approx(0.10, abs=0.02), pytest.approx(0.85, abs=0.03))
     assert model.long_run_size == pytest.approx(10 * 100_000, rel=0.05)
+
+
+# ---------- src/risk/drivers.py ----------
+
+def random_days(seed: int, days: int, holdings: int) -> pd.DataFrame:
+    return pd.DataFrame(np.random.default_rng(seed).standard_normal((days, holdings)), columns=[f"S{n}" for n in range(holdings)])
+
+
+def test_the_parts_add_up_to_the_main_var_and_es():
+    days = random_days(6, 400, 4) * [1, 2, 3, 4]
+    main = var.risk_table(days.sum(axis=1)).loc["EWMA, filtered"]
+    parts = drivers.component_table(days)
+    assert parts["part of VaR"].sum() == pytest.approx(main["95% VaR"])
+    assert parts["part of ES"].sum() == pytest.approx(main["97.5% ES"])
+    assert list(parts.index) == ["S3", "S2", "S1", "S0"]                # the largest part first
+
+
+def test_a_hedge_gets_a_negative_part():
+    share = random_days(7, 400, 1)["S0"]
+    parts = drivers.component_table(pd.DataFrame({"share": share, "hedge": -0.25 * share}))     # 0.75 of the share is left
+    share_of_var = parts["part of VaR"] / parts["part of VaR"].sum()
+    assert share_of_var["share"] == pytest.approx(1 / 0.75)
+    assert share_of_var["hedge"] == pytest.approx(-0.25 / 0.75)
+    assert parts.loc["hedge", "part of ES"] < 0
+
+
+def test_a_holding_that_only_loses_in_a_crash_shows_up_in_es():
+    days = random_days(8, 400, 1).rename(columns={"S0": "share"})
+    days["seller"] = 0.05                                               # like selling puts: a little every day
+    days.loc[days.share < -2, "seller"] = -3.0                          # and a big loss when the market falls
+    parts = drivers.component_table(days)
+    shares = parts / parts.sum()
+    assert shares.loc["seller", "part of ES"] > shares.loc["seller", "part of VaR"] + 0.1
+
+
+def test_one_market_force_is_found_and_the_rest_is_chance():
+    own = random_days(9, 1000, 8)
+    market = random_days(10, 1000, 1)["S0"]
+    moves = own.add(market, axis=0)                                     # half of every move is shared
+    strengths, weights = drivers.common_forces(moves)
+    assert (strengths > drivers.chance_limit(moves)).tolist() == [True] + [False] * 7
+    assert strengths["Force 1"] == pytest.approx(1 + 7 * 0.5, abs=0.3)  # 8 holdings with a correlation of 0.5
+    assert weights["Force 1"].tolist() == pytest.approx([8 ** -0.5] * 8, abs=0.03)      # it moves all of them alike
+    assert drivers.explained(market, moves, weights)["Force 1"] > 0.85
+    assert drivers.explained(moves["S0"], moves, weights).sum() == pytest.approx(1)     # together they explain everything
+
+
+def test_unrelated_holdings_have_no_common_force():
+    moves = random_days(11, 1000, 8)
+    assert drivers.common_forces(moves)[0].max() < drivers.chance_limit(moves) + 0.02
+
+
+def test_the_size_of_a_holding_does_not_change_the_forces():
+    moves = random_days(12, 500, 4).add(random_days(13, 500, 1)["S0"], axis=0)
+    bigger = moves * [1, 100, 1, 1]
+    pd.testing.assert_frame_equal(drivers.common_forces(bigger)[1], drivers.common_forces(moves)[1])
+
+
+def test_the_drivers_report(capsys):
+    days = random_days(14, 300, 3).add(random_days(15, 300, 1)["S0"], axis=0) * history.LAKH
+    days["FUT"] = -0.5 * days.sum(axis=1)
+    rows = pd.DataFrame([(day, holding, "future" if holding == "FUT" else "share", "Any", pnl, None)
+                         for day, row in days.iterrows() for holding, pnl in row.items()],
+                        columns=["trade_date", "holding", "kind", "sector", "pnl", "is_similar"])
+    drivers.show(rows)
+    printed = capsys.readouterr().out
+    main = var.risk_table(days.sum(axis=1)).loc["EWMA, filtered"] / history.LAKH
+    assert f"95% VaR of {main['95% VaR']:.2f} and the 97.5% ES of {main['97.5% ES']:.2f}" in printed
+    assert re.search(r"^FUT +\S+ +-\S+ +-100%", printed, re.MULTILINE)  # it halves the risk of 200%
+    assert "move the 3 holdings, hedges left out? 1 of 3" in printed
+    with pytest.raises(SystemExit, match="more than 250 days"):
+        drivers.show(rows[rows.trade_date < 250])

@@ -18,7 +18,8 @@ built on 5 years of NSE data.
 - [ ] Module 7: Risk memo
 
 `python -m src.risk.var` shows one-day VaR and Expected Shortfall three ways: historical, with the bell curve, and filtered
-historical, which rescales every past day to today's volatility (EWMA or GARCH). The model's limits will be listed here at the end of Module 3.
+historical, which rescales every past day to today's volatility (EWMA or GARCH). `python -m src.risk.drivers` shows
+which holdings cause that risk and which common forces move them. The model's limits will be listed here at the end of Module 3.
 
 ## The portfolio
 

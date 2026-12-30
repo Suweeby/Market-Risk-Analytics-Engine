@@ -2,12 +2,14 @@
 
 Run from the project root:  python -m pytest tests/test_backtest.py
 """
-from datetime import date
+from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import binom
 
-from src.backtest import report
+from src.backtest import report, stats
 from src.risk import history
 from src.risk.history import LAKH
 from test_analytics import create_views
@@ -88,6 +90,36 @@ def test_the_real_replay_and_var_line_up(full_year):                            
     assert days.past_var_95.tolist() == (-days.pnl > days.var_95).tolist()
 
 
+# ---------- src/backtest/stats.py ----------
+
+@pytest.mark.parametrize("exceptions, share, p_value", [
+    (57, 0.05, 0.49694), (59, 0.05, 0.34005), (17, 0.01, 0.060933), (12, 0.01, 0.63325), (22, 0.01, 0.0017171)])
+def test_kupiec_gives_the_published_answers(exceptions, share, p_value):
+    """1,043 days, from https://www.mathworks.com/help/risk/varbacktest.pof.html"""
+    assert stats.kupiec(exceptions, 1043, share) == pytest.approx(p_value, rel=1e-4)
+
+
+def test_the_further_from_the_promise_the_smaller_the_p_value():
+    assert stats.kupiec(50, 1000, 0.05) == pytest.approx(1)                     # exactly as promised
+    p_values = stats.kupiec(np.arange(1001), 1000, 0.05)                        # 0 and 1,000 exceptions work too
+    assert (np.diff(p_values[:51]) >= 0).all() and (np.diff(p_values[50:]) <= 0).all()
+    assert p_values[0] < 0.001 and p_values[1000] < 0.001
+
+
+@pytest.mark.parametrize("share", [0.05, 0.01])
+def test_a_good_var_is_rejected_about_1_time_in_20(share):
+    lowest, highest = stats.luck_range(1006, share)
+    assert stats.kupiec(lowest, 1006, share) >= 0.05 > stats.kupiec(lowest - 1, 1006, share)
+    assert stats.kupiec(highest, 1006, share) >= 0.05 > stats.kupiec(highest + 1, 1006, share)
+    false_alarms = 1 - (binom.cdf(highest, 1006, share) - binom.cdf(lowest - 1, 1006, share))       # exact, no chi-square
+    assert false_alarms == pytest.approx(0.05, abs=0.01)
+
+
+@pytest.mark.parametrize("exceptions, result", [(0, "too high"), (37, "too high"), (38, "pass"), (64, "pass"), (65, "too low")])
+def test_the_verdict_says_what_is_wrong(exceptions, result):
+    assert stats.verdict(exceptions, 1006, 0.05) == result
+
+
 # ---------- src/backtest/report.py ----------
 
 def made_up(losses: dict[date, float], methods: dict[str, float]) -> pd.DataFrame:
@@ -119,6 +151,17 @@ def test_the_report(capsys):
     assert ["steady", "0", "2", "<-", "main"] in lines
     assert lines[-2:] == [["2025-01-01", "30.00", "10.00", "3.0", "times", "the", "VaR"],
                           ["2025-01-02", "12.00", "10.00", "1.2", "times", "the", "VaR"]]
+
+
+def test_the_report_says_which_method_is_not_just_unlucky(capsys):
+    losses = [30] * 12 + [15] * 40 + [8] * 48 + [0] * 900
+    days = {date(2023, 1, 1) + timedelta(days=n): loss for n, loss in enumerate(losses)}
+    report.show(made_up(days, {"right": 10, "careful": 15, "careless": 5}))     # their 99% VaR is twice as high
+    lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+    assert ["exceptions", "luck", "can", "explain", "38", "to", "64", "5", "to", "16"] in lines
+    assert ["right", "0.773", "pass", "0.538", "pass", "<-", "main"] in lines               # 52 and 12 exceptions
+    assert ["careful", "0.000", "too", "high", "0.000", "too", "high"] in lines             # 12 and 0
+    assert ["careless", "0.000", "too", "low", "0.000", "too", "low"] in lines              # 100 and 52
 
 
 def test_a_var_that_was_never_passed_has_no_worst_days(capsys):

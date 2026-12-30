@@ -3,12 +3,14 @@
 Every saved VaR is put beside what happened on the next trading day (sql/16_backtest.sql).
 A day that lost more than the VaR is an exception. Exceptions are not mistakes: a 95% VaR
 should have one on about 5 days in 100. Too many means it is too low, too few that it is too high.
+The Kupiec test (src/backtest/stats.py) then says whether luck can explain the difference.
 
 Run from the project root (about 15 seconds, changes nothing):
     python -m src.backtest.report
 """
 import pandas as pd
 
+from src.backtest.stats import LUCK_LIMIT, kupiec, luck_range, verdict
 from src.db import get_engine
 from src.risk.history import LAKH
 
@@ -46,8 +48,18 @@ def show(days: pd.DataFrame) -> None:
     print(f"Days that lost more than the VaR said, out of {len(main):,} ({main.index[0]} to {main.index[-1]})\n")
     print(f"{'':28} {'past 95% VaR':>13} {'past 99% VaR':>13}")
     print(f"{'expected, if it is right':28} " + " ".join(f"{len(main) * share:13.1f}" for share in LEVELS.values()))
-    for method, counts in exceptions(days).iterrows():
+    totals = exceptions(days)
+    for method, counts in totals.iterrows():
         print(f"{method:28} " + " ".join(f"{count:13}" for count in counts) + marks.get(method, ""))
+
+    print(f"\nIs the difference just luck? (Kupiec test)\n"
+          f"The p-value is how often luck alone would be this far off. Below {LUCK_LIMIT} it is hard to believe in luck.\n")
+    print(f"{'':28} {'95% VaR':>16} {'99% VaR':>16}")
+    print(f"{'exceptions luck can explain':28} " + " ".join(
+        f"{'{} to {}'.format(*luck_range(len(main), share)):>16}" for share in LEVELS.values()))
+    for method, counts in totals.iterrows():
+        results = [(kupiec(counts[level], len(main), share), verdict(counts[level], len(main), share)) for level, share in LEVELS.items()]
+        print(f"{method:28} " + " ".join(f"{p_value:7.3f} {result:>8}" for p_value, result in results) + marks.get(method, ""))
 
     by_year = exceptions_by_year(days, "past_var_95")
     length = pd.to_datetime(main.index.to_series()).dt.year.value_counts()[by_year.columns]

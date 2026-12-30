@@ -6,10 +6,11 @@ import re
 from datetime import date
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from src.risk import history, portfolio, var
+from src.risk import history, portfolio, var, volatility
 from src.risk.portfolio import Position, Quote, Target
 from test_analytics import create_views
 
@@ -425,22 +426,23 @@ def test_a_worse_worst_day_moves_es_but_not_var():
 
 
 def test_normal_var_uses_the_one_sided_numbers():
-    days = pd.Series([-100.0, 0, 100])                                  # the usual size of a move is 100
-    assert var.normal_var(days, 0.95) == pytest.approx(164.5, abs=0.1)  # not 200
-    assert var.normal_var(days, 0.99) == pytest.approx(232.6, abs=0.1)
-    assert var.normal_es(days, 0.975) == pytest.approx(233.8, abs=0.1)
+    assert var.normal_var(100, 0.95) == pytest.approx(164.5, abs=0.1)   # not 200
+    assert var.normal_var(100, 0.99) == pytest.approx(232.6, abs=0.1)
+    assert var.normal_es(100, 0.975) == pytest.approx(233.8, abs=0.1)
 
 
 def test_normal_var_ignores_the_average_profit():
-    assert var.normal_var(LADDER + 1000, 0.95) == pytest.approx(var.normal_var(LADDER, 0.95))
+    row = "All 101 days, normal"
+    assert var.risk_table(LADDER + 1000).loc[row].tolist() == pytest.approx(var.risk_table(LADDER).loc[row].tolist())
 
 
 def test_the_recent_rows_use_the_newest_days():
     calm, wild = pd.Series([-1.0, 1.0] * 500), pd.Series([-10.0, 10.0] * 125)
     table = var.risk_table(pd.concat([calm, wild], ignore_index=True))
-    assert list(table.index) == ["All 1,250 days, historical", "All 1,250 days, normal", "Last 250 days, historical", "Last 250 days, normal"]
+    assert list(table.index) == ["All 1,250 days, historical", "All 1,250 days, normal", "Last 250 days, historical", "Last 250 days, normal",
+                                 "EWMA, normal", "EWMA, filtered", "GARCH, normal", "GARCH, filtered"]
     assert table.loc["Last 250 days, historical", "95% VaR"] == 10
-    assert len(var.risk_table(wild)) == 2                               # 250 days or fewer: one period is enough
+    assert len(var.risk_table(wild)) == 2                               # 250 days or fewer: only the plain history
 
 
 def test_the_report_shows_both_portfolios_and_counts_the_unmatched_days(capsys):
@@ -451,3 +453,73 @@ def test_the_report_shows_both_portfolios_and_counts_the_unmatched_days(capsys):
     printed = capsys.readouterr().out
     assert re.findall(r"All 3 days, historical +(.+)", printed) == ["4.00      4.00      4.00", "7.00      7.00      7.00"]
     assert "On 2 days no put like the one held" in printed
+
+
+def test_filtered_days_are_as_wild_as_today():
+    pnl, sizes = pd.Series([-10.0, 30.0]), np.array([10.0, 20.0, 40.0])     # a usual loss, then 1.5 usual gains; now 40 is usual
+    assert var.rescale_to_today(pnl, sizes).tolist() == [-40, 60]
+
+
+def test_filtered_var_follows_the_market_and_keeps_the_fat_tail():
+    rng = np.random.default_rng(1)
+    calm, wild = rng.standard_normal(1000), 5 * rng.standard_normal(250)
+    calm[::100] = -6                                                        # ten calm days lost 6 usual moves
+    table = var.risk_table(pd.Series(np.concatenate([calm, wild])))
+    for name in ("EWMA", "GARCH"):
+        assert table.loc[f"{name}, filtered", "95% VaR"] > 1.5 * table.loc["All 1,250 days, historical", "95% VaR"]
+        assert table.loc[f"{name}, filtered", "97.5% ES"] > 1.2 * table.loc[f"{name}, normal", "97.5% ES"]
+
+
+def test_each_row_uses_its_own_estimate():
+    pnl = pd.Series(np.random.default_rng(4).standard_normal(400) * np.linspace(1, 3, 400))
+    table, garch = var.risk_table(pnl), volatility.garch_sizes(pnl, volatility.fit_garch(pnl))
+    for name, sizes in [("EWMA", volatility.ewma_sizes(pnl)), ("GARCH", garch)]:
+        assert table.loc[f"{name}, normal", "95% VaR"] == pytest.approx(var.normal_var(sizes[-1], 0.95))
+        assert table.loc[f"{name}, filtered", "99% VaR"] == pytest.approx(var.historical_var(var.rescale_to_today(pnl, sizes), 0.99))
+
+
+def test_a_long_report_says_how_wild_the_days_are_now(capsys):
+    pnl = np.random.default_rng(5).standard_normal(300) * 6 * history.LAKH
+    var.show(pd.DataFrame([(day, "ABC", "share", "Banks", amount, None) for day, amount in enumerate(pnl)],
+                          columns=["trade_date", "holding", "kind", "sector", "pnl", "is_similar"]))
+    printed = capsys.readouterr().out
+    overall = float(re.search(r"Usual size of a day, with hedges: (\S+) over all days", printed)[1])
+    assert overall == pytest.approx(pnl.std(ddof=1) / history.LAKH, abs=0.01)
+    assert "GARCH learned" in printed
+
+
+# ---------- src/risk/volatility.py ----------
+
+def test_ewma_by_hand():
+    sizes = volatility.ewma_sizes(pd.Series([3.0, -4.0]))
+    first = (9 + 16) / 2
+    second = 0.94 * first + 0.06 * 9
+    assert np.square(sizes).tolist() == pytest.approx([first, second, 0.94 * second + 0.06 * 16])
+
+
+def test_a_day_only_changes_the_estimates_after_it():
+    days = pd.Series(np.random.default_rng(2).standard_normal(200))
+    crash = days.copy()
+    crash.iloc[150] = -20
+    model = volatility.Garch(0.05, 0.10, 0.85)
+    for before, after in [(volatility.ewma_sizes(days), volatility.ewma_sizes(crash)),
+                          (volatility.garch_sizes(days, model), volatility.garch_sizes(crash, model))]:
+        assert len(after) == 201                                            # one for each day, and one for tomorrow
+        assert (after[:151] == before[:151]).all()                          # the crash was not expected on its own day
+        assert (after[151:] > before[151:]).all()
+
+
+def test_garch_is_pulled_back_to_its_long_run_size():
+    model = volatility.Garch(base=5.0, react=0.05, keep=0.90)
+    assert model.long_run_size == pytest.approx(10)                         # 5 / (1 - 0.95) = 100, and its root is 10
+    assert model.half_life == pytest.approx(13.5, abs=0.1)                  # 0.95 ** 13.5 = 0.5
+
+
+def test_garch_finds_the_numbers_a_market_was_made_with():
+    rng, moves, variance = np.random.default_rng(3), [], 100.0
+    for _ in range(8000):
+        moves.append(rng.standard_normal() * variance ** 0.5)
+        variance = 5 + 0.10 * moves[-1] ** 2 + 0.85 * variance
+    model = volatility.fit_garch(pd.Series(moves) * 100_000)                # in rupees the squares are huge
+    assert (model.react, model.keep) == (pytest.approx(0.10, abs=0.02), pytest.approx(0.85, abs=0.03))
+    assert model.long_run_size == pytest.approx(10 * 100_000, rel=0.05)

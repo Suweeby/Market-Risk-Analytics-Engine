@@ -17,8 +17,8 @@ built on 5 years of NSE data.
 - [ ] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
 
-`python -m src.risk.var` shows one-day VaR and Expected Shortfall, historical and with the bell curve. These are first numbers:
-the main VaR is chosen later in Module 3, and the model's limits will be listed here then.
+`python -m src.risk.var` shows one-day VaR and Expected Shortfall three ways: historical, with the bell curve, and filtered
+historical, which rescales every past day to today's volatility (EWMA or GARCH). The model's limits will be listed here at the end of Module 3.
 
 ## The portfolio
 

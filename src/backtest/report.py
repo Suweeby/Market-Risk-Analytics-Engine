@@ -4,16 +4,16 @@ Every saved VaR is put beside what happened on the next trading day (sql/16_back
 A day that lost more than the VaR is an exception. Exceptions are not mistakes: a 95% VaR
 should have one on about 5 days in 100. Too many means it is too low, too few that it is too high.
 Two tests (src/backtest/stats.py) then say whether luck can explain the difference: Kupiec looks at
-how many there are, Christoffersen at whether they come one right after another. Last comes the traffic
-light that bank regulators use.
+how many there are, Christoffersen at whether they come one right after another. Then come the traffic
+light that bank regulators use, a check of the ES, and all methods side by side.
 
 Run from the project root (about 15 seconds, changes nothing):
     python -m src.backtest.report
 """
 import pandas as pd
 
-from src.backtest.stats import (LIGHT_DAYS, LUCK_LIMIT, both_tests, christoffersen, exceptions_in_window, grouping_verdict,
-                                kupiec, luck_range, next_days, traffic_light, verdict)
+from src.backtest.stats import (LIGHT_DAYS, LUCK_LIMIT, both_tests, christoffersen, es_ratio, exceptions_in_window,
+                                grouping_verdict, kupiec, luck_range, next_days, traffic_light, verdict)
 from src.db import get_engine
 from src.risk.history import LAKH
 
@@ -46,16 +46,49 @@ def exceptions_by_year(days: pd.DataFrame, level: str) -> pd.DataFrame:
     return days.groupby(["method", years])[level].sum().unstack().loc[exceptions(days).index]
 
 
+def days_per_year(days: pd.DataFrame) -> pd.Series:
+    return pd.to_datetime(days[days.is_main].trade_date).dt.year.value_counts().sort_index()
+
+
+def odd_years(days: pd.DataFrame) -> pd.DataFrame:
+    """Return True for every method and year whose number of exceptions past the 95% VaR luck can't explain."""
+    length = days_per_year(days)
+    return exceptions_by_year(days, "past_var_95").apply(
+        lambda counts: kupiec(counts.to_numpy(), length[counts.name], LEVELS["past_var_95"]) < LUCK_LIMIT)
+
+
+def side_by_side(days: pd.DataFrame) -> pd.DataFrame:
+    """Return every result in words, one row per method. `days` must be in date order."""
+    odd, rows = odd_years(days).sum(axis=1), {}
+    for method in exceptions(days).index:
+        own = days[days.method == method]
+        tests = {}
+        for level, share in LEVELS.items():
+            past = own[level].to_numpy()
+            tests[level] = [verdict(past.sum(), len(past), share), grouping_verdict(past),
+                            "pass" if both_tests(past, share) >= LUCK_LIMIT else "fail"]
+        light = exceptions_in_window(own.past_var_99.to_numpy())
+        number, in_a_row, both = tests["past_var_95"]
+        rows[method] = {"number": number, "in a row": in_a_row, "both": both,
+                        "each year": f"{odd[method]} odd" if odd[method] else "pass",
+                        "99% VaR": "pass" if set(tests["past_var_99"]) == {"pass"} else "fail",
+                        "light": traffic_light(light[-1]) if len(light) else "-",
+                        "ES": es_ratio(-own.pnl, own.es_975)}
+    return pd.DataFrame(rows).T
+
+
 def show(days: pd.DataFrame) -> None:
     days = days.sort_values("trade_date", kind="stable")
     main = days[days.is_main].set_index("trade_date")
     marks = {method: "   <- main" for method in main.method.unique()}
     show_counts(days, main, marks)
     show_kupiec(days, len(main), marks)
-    show_years(days, main, marks)
+    show_years(days, marks)
     show_next_days(days, marks)
     show_light(days, main, marks)
     show_worst(main)
+    show_es(days, marks)
+    show_side_by_side(days, marks)
 
 
 def show_counts(days: pd.DataFrame, main: pd.DataFrame, marks: dict[str, str]) -> None:
@@ -77,16 +110,14 @@ def show_kupiec(days: pd.DataFrame, length: int, marks: dict[str, str]) -> None:
         print(f"{method:28} " + " ".join(f"{p_value:7.3f} {result:>8}" for p_value, result in results) + marks.get(method, ""))
 
 
-def show_years(days: pd.DataFrame, main: pd.DataFrame, marks: dict[str, str]) -> None:
-    share = LEVELS["past_var_95"]
-    by_year = exceptions_by_year(days, "past_var_95")
-    length = pd.to_datetime(main.index.to_series()).dt.year.value_counts()[by_year.columns]
+def show_years(days: pd.DataFrame, marks: dict[str, str]) -> None:
+    by_year, odd, length = exceptions_by_year(days, "past_var_95"), odd_years(days), days_per_year(days)
     print(f"\n{'Past the 95% VaR, by year':28} " + " ".join(f"{year:6} " for year in by_year.columns))
     print(f"{'days':28} " + " ".join(f"{count:6} " for count in length))
-    print(f"{'expected, if it is right':28} " + " ".join(f"{count * share:6.1f} " for count in length))
+    print(f"{'expected, if it is right':28} " + " ".join(f"{count * LEVELS['past_var_95']:6.1f} " for count in length))
     for method, counts in by_year.iterrows():
-        stars = ["*" if kupiec(count, year_days, share) < LUCK_LIMIT else " " for count, year_days in zip(counts, length)]
-        print(f"{method:28} " + " ".join(f"{count:6}{star}" for count, star in zip(counts, stars)) + marks.get(method, ""))
+        print(f"{method:28} " + " ".join(f"{count:6}{'*' if star else ' '}" for count, star in zip(counts, odd.loc[method]))
+              + marks.get(method, ""))
     print("* luck can't explain that year (Kupiec test). About 1 number in 20 gets a star by luck.")
 
 
@@ -133,6 +164,27 @@ def show_worst(main: pd.DataFrame) -> None:
         print(f"\nThe main 95% VaR was furthest off on these days, in lakh rupees\n{'day':12} {'loss':>8} {'VaR':>8}")
         for day, times in worst.items():
             print(f"{day!s:12} {-main.pnl[day] / LAKH:8.2f} {main.var_95[day] / LAKH:8.2f}   {times:.1f} times the VaR")
+
+
+def show_es(days: pd.DataFrame, marks: dict[str, str]) -> None:
+    print("\nWhen it goes wrong, is it as bad as the ES said?\n"
+          "The ES is the average loss on the worst 2.5% of the days. So on those days, loss / ES should be 1.0 on average.\n"
+          "There are few such days, so luck can move it by up to about 0.2 either way.\n")
+    print(f"{'':28} {'worst 2.5% of days':>19} {'worst day of all':>17}")
+    for method in exceptions(days).index:
+        own = days[days.method == method]
+        print(f"{method:28} {es_ratio(-own.pnl, own.es_975):19.2f} {(-own.pnl / own.es_975).max():17.2f}" + marks.get(method, ""))
+
+
+def show_side_by_side(days: pd.DataFrame, marks: dict[str, str]) -> None:
+    table = side_by_side(days)
+    print("\nAll methods side by side. The first four columns are about the 95% VaR, the fifth is all three tests at 99%.\n")
+    print(f"{'':28} {'number':>9} {'in a row':>10} {'both':>5} {'each year':>10} {'99% VaR':>8} {'light':>7} {'ES':>5}")
+    for method, row in table.iterrows():
+        print(f"{method:28} {row['number']:>9} {row['in a row']:>10} {row['both']:>5} {row['each year']:>10} {row['99% VaR']:>8} "
+              f"{row['light']:>7} {row['ES']:5.2f}" + marks.get(method, ""))
+    clean = table.index[(table[["number", "in a row", "both", "each year", "99% VaR"]] == "pass").all(axis=1)]
+    print(f"\nPassed every test: {'; '.join(clean) or 'none'}.")
 
 
 def main() -> None:

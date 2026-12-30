@@ -12,6 +12,7 @@ Below 0.05 we stop believing in luck. A pass is not a proof: it only means that 
   christoffersen   is an exception more likely right after another one?
   both_tests       the two questions together
   traffic_light    the simple rule that bank regulators use: count, and look up the colour
+  es_ratio         on the worst days, was the loss as big as the ES said?
 """
 from typing import NamedTuple
 
@@ -125,3 +126,15 @@ def exceptions_in_window(past: np.ndarray) -> np.ndarray:
     """Return the number of exceptions in every full 250 days, oldest first. The last one is about today."""
     so_far = np.concatenate([[0], np.cumsum(past)])
     return so_far[LIGHT_DAYS:] - so_far[:-LIGHT_DAYS]
+
+
+# ---------- the ES ----------
+
+def es_ratio(losses: np.ndarray, es: np.ndarray, share: float = 0.025) -> float:
+    """Return the average of loss / ES on the worst 2.5% of the days. 1 = as bad as the ES said, 1.2 = 20% worse.
+
+    "Worst" means compared with that day's ES: losing 5 when the ES was 2 is worse than losing 20 when it was 20.
+    It is a comparison, not a test. A real test needs a 97.5% VaR for every day too, and only the ES is saved.
+    """
+    ratios = np.sort(np.asarray(losses) / np.asarray(es))
+    return float(ratios[-max(1, int(len(ratios) * share)):].mean())

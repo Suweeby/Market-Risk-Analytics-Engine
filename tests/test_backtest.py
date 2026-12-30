@@ -12,6 +12,7 @@ from scipy.stats import binom
 from src.backtest import report, stats
 from src.risk import history
 from src.risk.history import LAKH
+from src.risk.var import normal_es
 from test_analytics import create_views
 from test_risk import full_year     # noqa: F401  (a fixture: a year of prices with a saved portfolio and VaR)
 
@@ -185,12 +186,28 @@ def test_every_250_days_are_counted():
     assert (len(stats.exceptions_in_window(past[:249])), len(stats.exceptions_in_window(past[:250]))) == (0, 1)
 
 
+def test_the_es_is_compared_on_the_worst_days():
+    losses, es = np.zeros(80), np.full(80, 20.0)
+    losses[[5, 60, 70]], es[60] = [20, 5, 18], 2                                # 5 against an ES of 2 is the worst day
+    assert stats.es_ratio(losses, es) == pytest.approx((5 / 2 + 20 / 20) / 2)   # 2.5% of 80 days = 2 days
+    assert stats.es_ratio(losses[:30], es[:30]) == pytest.approx(1)             # never fewer than 1 day
+
+
+def test_a_right_es_gives_a_ratio_of_1():
+    size = np.random.default_rng(23).uniform(1, 5, 100_000)                     # calm and wild days
+    losses = np.random.default_rng(24).normal(0, size)
+    es = normal_es(size, 0.975)
+    assert stats.es_ratio(losses, es) == pytest.approx(1, abs=0.02)
+    assert stats.es_ratio(losses, es / 1.5) == pytest.approx(1.5, abs=0.03)
+
+
 # ---------- src/backtest/report.py ----------
 
 def made_up(losses: dict[date, float], methods: dict[str, float]) -> pd.DataFrame:
     """Return the rows of v_backtest for daily losses in lakh and methods with a fixed 95% VaR. The first method is the main one."""
     rows = [dict(trade_date=day, method=method, is_main=method == next(iter(methods)), pnl=-loss * LAKH,
-                 var_95=line * LAKH, var_99=2 * line * LAKH, past_var_95=loss > line, past_var_99=loss > 2 * line)
+                 var_95=line * LAKH, var_99=2 * line * LAKH, es_975=2.5 * line * LAKH,
+                 past_var_95=loss > line, past_var_99=loss > 2 * line)
             for day, loss in losses.items() for method, line in methods.items()]
     return pd.DataFrame(rows)
 
@@ -214,8 +231,9 @@ def test_the_report(capsys):
     assert ["steady", "2", "1", "<-", "main"] in lines
     assert ["days", "2", "3"] in lines
     assert ["steady", "0", "2*", "<-", "main"] in lines                         # luck can't explain 2 exceptions in 3 days
-    assert lines[-2:] == [["2025-01-01", "30.00", "10.00", "3.0", "times", "the", "VaR"],
-                          ["2025-01-02", "12.00", "10.00", "1.2", "times", "the", "VaR"]]
+    worst = lines.index(["2025-01-01", "30.00", "10.00", "3.0", "times", "the", "VaR"])
+    assert lines[worst + 1:worst + 3] == [["2025-01-02", "12.00", "10.00", "1.2", "times", "the", "VaR"], []]
+    assert ["steady", "1.20", "1.20", "<-", "main"] in lines                    # the ES is 25, and the worst day lost 30
 
 
 def test_the_report_says_which_method_is_not_just_unlucky(capsys):
@@ -254,6 +272,31 @@ def test_the_report_shows_the_traffic_light(capsys):
     assert ["careful", "0", "green", "10", "red", "94%", "2%", "4%"] in rows    # its 99% VaR is 28, so only the 30s are past it
     assert f"yellow since {first + timedelta(days=340)}." in printed
     assert printed.count("lost  25.00, VaR  20.00") == 6 and "lost  30.00" not in printed
+    table = report.side_by_side(days)
+    assert table["light"].to_dict() == {"right": "yellow", "careful": "green"}  # the newest window; the oldest one is red
+    assert table.loc["right", "each year"] == "1 odd"                           # 15 of 365 days in 2023 is fine, 1 of 135 in 2024 is not
+
+
+def test_the_methods_side_by_side(capsys):
+    # 50 losses of 15, spread evenly over 1,000 days: right for a VaR of 10, never past one of 20. Ten of them (30) are past 99%.
+    losses = np.zeros(1000)
+    losses[np.random.default_rng(25).permutation(1000)[:50]] = 15
+    losses[np.flatnonzero(losses)[::5]] = 30
+    first = date(2021, 1, 1)
+    days = made_up({first + timedelta(days=n): loss for n, loss in enumerate(losses)}, {"good": 10, "high": 20, "low": 5})
+    table = report.side_by_side(days)
+    assert table.loc["good", ["number", "in a row", "both", "each year", "99% VaR"]].tolist() == ["pass"] * 5
+    assert table.loc["high", ["number", "both", "99% VaR"]].tolist() == ["too high", "fail", "fail"]
+    assert table.loc["low", ["number", "99% VaR", "light"]].tolist() == ["pass", "fail", "red"]
+    assert table.loc["high", "each year"] == f"{report.odd_years(days).loc['high'].sum()} odd"
+    assert table.loc["good", "ES"] == pytest.approx((10 * 30 + 15 * 15) / 25 / 25)      # 25 worst days, and an ES of 25
+    report.show(days)
+    assert capsys.readouterr().out.endswith("\nPassed every test: good.\n")
+
+
+def test_nobody_passes(capsys):
+    report.show(made_up(LOSSES, {"steady": 10}))
+    assert "Passed every test: none." in capsys.readouterr().out
 
 
 def test_a_short_history_has_no_traffic_light(capsys):

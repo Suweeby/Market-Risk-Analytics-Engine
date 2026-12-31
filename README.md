@@ -13,7 +13,7 @@ built on 5 years of NSE data.
 - [x] Module 2: SQL analytics layer (adjusted prices, returns, volatility, drawdowns)
 - [x] Module 3: Risk engine (VaR, ES, GARCH, component VaR, PCA)
 - [x] Module 4: VaR backtesting (Kupiec, Christoffersen, Basel traffic light)
-- [ ] Module 5: Stress testing and Greeks exposure
+- [x] Module 5: Stress testing, Greeks and P&L attribution
 - [ ] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
 
@@ -30,6 +30,7 @@ After loading new prices, run these in order:
 python -m src.risk.portfolio --load     # buy the portfolio again at the newest prices
 python -m src.risk.daily_var --load     # work out its VaR (about a minute)
 python -m src.backtest.report --load    # test that VaR against what happened next
+python -m src.stress.save --load        # stress tests, Greeks, and why each day was a gain or a loss
 ```
 
 ## The portfolio
@@ -68,10 +69,46 @@ It is the only one of the 8 methods that passes every test, so it stays the main
 - **The ES check is a comparison, not a formal test.** That would need a 97.5% VaR for every day, which isn't saved.
 - **It is a replay of today's portfolio,** like the VaR itself.
 
+## What would a disaster cost?
+
+VaR describes ordinary bad days. These tests ask about the others. `python -m src.stress.crashes` puts today's portfolio through 8 real crash
+days, and `python -m src.stress.shocks` through 8 made-up shocks. In lakh rupees (1 lakh = ₹100,000), where the main 95% VaR is 9.32:
+
+| One day | With the hedges | Without |
+|---|---|---|
+| 23 March 2020, Covid lockdown | −64.10 | −107.49 |
+| 24 October 2008, financial crisis | −39.26 | −88.52 |
+| 4 June 2024, election result | −27.70 | −46.17 |
+| NIFTY falls 10% | −49.01 | −80.22 |
+| NIFTY falls 20% | −80.67 | −160.45 |
+| Bank shares fall 15% | −22.70 | −34.50 |
+| Gold falls 10%, which nothing here hedges | −10.00 | −10.00 |
+
+`python -m src.stress.greeks` shows what small changes do. The portfolio gains about ₹6.17 lakh when NIFTY rises 1%. The put gains ₹18,911 when
+volatility rises by a tenth, and loses ₹2,361 with every calendar day.
+
+`python -m src.stress.attribution` shows why a day was a gain or a loss: NIFTY, the shares' own moves, time, volatility, and what is left
+unexplained. Over 1,257 days NIFTY caused 88% of the ups and downs.
+
+There is no option formula such as Black-Scholes in this project. The put's reaction is read from NSE's own prices for puts with other strikes.
+
+Know the limits:
+
+- **Each test is one day.** Real crashes last for weeks, and a second bad day would come on top.
+- **The put is the least certain part.** On 6 of the 8 crash days NSE had no put like the one held, so the nearest one is used. Counting only the least
+  the put must be worth would change five of those totals, from ₹2 lakh better to ₹17 lakh worse.
+- **When NIFTY falls 20%,** the put's new price is beyond NSE's list, so it counts as strike minus NIFTY.
+- **In the made-up shocks every share follows NIFTY** by its usual amount (its beta). On the 8 real crash days that rule gives a loss of ₹508 lakh on
+  shares and gold, and the real loss was ₹470 lakh. A single share can still fall far more than the rule says.
+- **A fall alone is too simple.** On 5 of the crash days, puts much like this one behaved as if volatility had also risen by 36% to 74%.
+  That is why one shock combines a 10% fall with 40% more volatility.
+- **Some replayed puts have wrong closing prices,** because they hardly traded. On 13 days that leaves over ₹1 lakh unexplained. Without the
+  unexplained amounts the main 95% VaR would be 9.23 instead of 9.32.
+
 ## What the VaR can't tell you
 
 - **It only knows the past five years.** The data starts in December 2021, so the crash of March 2020 isn't in it.
-  VaR is not the worst case either: on 1 day in 20 the loss should be bigger than the 95% VaR.
+  Only the stress tests above look at that one. VaR is not the worst case either: on 1 day in 20 the loss should be bigger than the 95% VaR.
 - **It reacts, it doesn't predict.** EWMA follows the market, so the first wild day after a calm spell comes as a surprise.
 - **It is a replay of today's portfolio,** not a record of real trades. Trading costs, and having to sell when nobody is buying, are left out.
 - **The shares are survivors** (see above), so the losses of companies that failed are missing.
@@ -116,12 +153,19 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 | `v_portfolio_pnl` | The same for the whole portfolio, one row per day |
 | `v_backtest` | Each saved VaR beside the profit of the next trading day, and whether the loss went past it |
 
-The table `daily_var` holds VaR and ES per day and method. `backtest_result` holds the test results, one row per method.
-In both, `is_main` marks the number to report.
+| Table | What it holds |
+|---|---|
+| `daily_var` | VaR and ES per day and method. `is_main` marks the number to report |
+| `backtest_result` | The backtest, one row per method. `is_main` as above |
+| `stress_result` | What each position would gain or lose in each crash and shock |
+| `greek_exposure` | Delta, gamma, vega and theta of each position, in rupees |
+| `pnl_attribution` | Each past day's profit per position, split by cause |
+
+The last three have one row per position, so they add up. Join `portfolio_position` on `holding` for the sector.
 
 Filter `v_daily_return` and `v_rolling_risk` by `current_symbol`: one share takes about a second, all of them over a minute.
 
-Four files check the numbers, and say PASS, FAIL or KNOWN for each check:
+Five files check the numbers, and say PASS, FAIL or KNOWN for each check:
 - `sql/03_validation.sql`: missing days and impossible prices in the loaded data. Duplicates need no check,
   because the database refuses them.
 - `sql/10_analytics_checks.sql`: the first five views above. For example, every return is compared with NSE's own
@@ -130,6 +174,8 @@ Four files check the numbers, and say PASS, FAIL or KNOWN for each check:
   a second time in SQL, without the Python code.
 - `sql/17_backtest_checks.sql`: the backtest. Every test result is worked out a second time in SQL. It also warns when the main VaR
   fails a test or its traffic light isn't green.
+- `sql/19_stress_checks.sql`: the stress tests, the Greeks and the causes. The made-up shocks and the Greeks are worked out a second time in SQL,
+  and the causes of every day must add up to that day's profit.
 
 ## Run it with Docker
 
@@ -151,12 +197,15 @@ docker compose run --rm app python -m src.ingest.load --start 2024-07-01 --end 2
 docker compose run --rm app python -m src.ingest.download_actions --start 2024-07-01 --end 2024-07-31
 docker compose run --rm app python -m src.ingest.actions --load
 docker compose run --rm app python -m src.risk.portfolio --load
+docker compose run --rm app python -m src.stress.save --load
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/03_validation.sql
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/10_analytics_checks.sql
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/15_risk_checks.sql
+docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/19_stress_checks.sql
 ```
 
 VaR needs more than 250 days of prices, so one month is too short for it and for the backtest.
+The stress tests do run on one month (they fetch a few old files from NSE first), but their betas are rough then.
 
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.
 

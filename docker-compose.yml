@@ -31,6 +31,7 @@ services:
       - ./sql/13_portfolio_pnl.sql:/docker-entrypoint-initdb.d/13_portfolio_pnl.sql:ro
       - ./sql/14_daily_var.sql:/docker-entrypoint-initdb.d/14_daily_var.sql:ro
       - ./sql/16_backtest.sql:/docker-entrypoint-initdb.d/16_backtest.sql:ro
+      - ./sql/18_stress.sql:/docker-entrypoint-initdb.d/18_stress.sql:ro
       # Never run by themselves. For the checks: psql -f /sql/03_validation.sql
       - ./sql:/sql:ro
     healthcheck:

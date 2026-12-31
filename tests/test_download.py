@@ -89,9 +89,10 @@ def test_only_old_holidays_and_weekends_are_settled():
 # ---------- fetching ----------
 
 def test_fetch_retries_then_succeeds():
-    replies = iter([requests.Timeout(), FakeResponse(503), FakeResponse(200, make_zip())])
+    content = make_zip()            # only once: a zip holds the time it was made
+    replies = iter([requests.Timeout(), FakeResponse(503), FakeResponse(200, content)])
     session = FakeSession(lambda url: next(replies))
-    assert dl.fetch(session, "url") == make_zip()
+    assert dl.fetch(session, "url") == content
     assert len(session.urls) == 3
 
 

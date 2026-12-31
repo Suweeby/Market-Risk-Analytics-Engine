@@ -2,22 +2,28 @@
 
 Run from the project root:  python -m pytest tests/test_stress.py
 """
+import re
 import zipfile
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 import requests
+from psycopg2.extras import execute_values
 from scipy.stats import norm
 
 from src.ingest import download as dl
-from src.stress import attribution, crashes, greeks, shocks
+from src.risk import portfolio
+from src.risk.portfolio import Target
+from src.stress import attribution, crashes, greeks, save, shocks
 from src.stress.attribution import Market, UsedPut
 from src.stress.crashes import CrashDay, HeldPut
 from src.stress.greeks import Put
 from src.stress.shocks import Shock
+from test_analytics import create_views
 from test_download import FakeResponse, FakeSession, make_zip, no_waiting      # noqa: F401  (no_waiting: a fixture that skips the pauses)
 from test_risk import LAST_DAY, full_year                                       # noqa: F401  (a fixture: a saved portfolio and VaR)
 
@@ -648,3 +654,160 @@ def test_the_attribution_report(capsys):
     assert "Over 1 lakh" not in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no result for 2020-03-21. Was it a trading day between 2020-03-20 and 2020-03-23"):
         attribution.show(parts, nifty, date(2020, 3, 21))
+
+
+# ---------- 5.5: the saved tables and 19_stress_checks.sql ----------
+
+STRESS_CHECKS = re.search(r"\\echo '===[^\n]*\n(.*)", Path("sql/19_stress_checks.sql").read_text(encoding="utf-8"), re.DOTALL)[1]
+BOOK_PLAN = [Target("ABC", "share", "Banks", Decimal(40)), Target("XYZ", "share", "IT", Decimal(20)), Target("GOLDBEES", "gold", "Gold", Decimal(30)),
+             Target("NIFTY FUT", "future", "Index hedge", Decimal(-10)), Target("NIFTY PUT", "put", "Index hedge", Decimal(20))]
+IN_DATABASE = CrashDay(date(2024, 3, 4), date(2024, 3, 5), "Also in the database")
+
+
+def stress_verdicts(cursor) -> dict[int, tuple[int, str]]:
+    """Return {check number: (found, result)}."""
+    cursor.execute(STRESS_CHECKS)
+    return {row[0]: (row[3], row[4]) for row in cursor.fetchall()}
+
+
+@pytest.fixture
+def saved(full_year, tmp_path):                                                     # noqa: F811
+    """full_year with a second share, and options whose prices follow a bell curve. The results are worked out and saved by the real code."""
+    cursor = full_year
+    create_views(cursor, "18_stress.sql")
+    cursor.execute("""
+        INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES ('XYZ', 'EQ', 'INE222B01011');
+        INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price)
+        SELECT trade_date, (SELECT instrument_id FROM dim_instrument WHERE symbol = 'XYZ'), 300 + 2 * up + 3 * sin(50 * up) FROM wave;
+        INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type)
+        SELECT 'NIFTY', 'OPTIDX', expiry_date, strike, side
+        FROM dim_instrument, generate_series(16500, 23500, 500) AS strike, (VALUES ('PE'), ('CE')) AS s (side)
+        WHERE instrument_type = 'FUTIDX' AND (strike, side) <> (19000, 'PE') AND (side = 'PE' OR strike BETWEEN 19500 AND 20500);
+        SELECT f.trade_date, o.instrument_id, o.expiry_date - f.trade_date, o.strike_price::float, f.settle_price::float, o.option_type, w.up::float
+        FROM fact_fno_daily f JOIN dim_instrument d USING (instrument_id) JOIN wave w USING (trade_date)
+        JOIN dim_instrument o ON o.instrument_type = 'OPTIDX' AND o.expiry_date = d.expiry_date
+        WHERE d.instrument_type = 'FUTIDX'""")
+    rows = []
+    for day, instrument, days_left, strike, future, side, up in cursor.fetchall():
+        price = average_payout(strike, future, 0.008 * (1 + 0.1 * np.sin(5 * up)) * (days_left + 0.5) ** 0.5) + (future - strike if side == "CE" else 0)
+        rows.append((day, instrument, round(float(max(price, 0.05)), 2), 500))
+    cursor.execute("DELETE FROM fact_fno_daily WHERE instrument_id IN (SELECT instrument_id FROM dim_instrument WHERE instrument_type = 'OPTIDX')")
+    execute_values(cursor, "INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume, lot_size) VALUES %s",
+                   [(*row, 65) for row in rows], page_size=5000)
+    cursor.execute("ANALYZE dim_instrument, fact_eq_daily, fact_fno_daily")
+    as_of, quotes = portfolio.read_quotes(cursor, BOOK_PLAN)
+    portfolio.replace_table(cursor, portfolio.build_positions(BOOK_PLAN, quotes, as_of))
+
+    # One crash that is older than the database, and one day that is in it, as files.
+    for day, abc, xyz, gold, future, put in [(FRIDAY, (99, 100), (50, 50), (40, 40), 10_000, 60), (MONDAY, (100, 88), (50, 46), (40, 41), 8_700, 900)]:
+        cm_file(tmp_path, day, {"ABC": abc, "XYZ": xyz, "GOLDBEES": gold})
+        fo_file(tmp_path, day, {APRIL: future}, {(APRIL, 9_500): (put, 500)})
+    for day in IN_DATABASE[:2]:
+        cursor.execute("SELECT symbol, before::float, close::float FROM (SELECT symbol, trade_date, close_price AS close, lag(close_price) OVER (PARTITION BY symbol "
+                       "ORDER BY trade_date) AS before FROM fact_eq_daily JOIN dim_instrument USING (instrument_id)) p WHERE trade_date = %s", (day,))
+        cm_file(tmp_path, day, {symbol: prices for symbol, *prices in cursor.fetchall()})
+        cursor.execute("SELECT expiry_date, strike_price::float, settle_price::float FROM fact_fno_daily JOIN dim_instrument USING (instrument_id) "
+                       "WHERE trade_date = %s AND option_type IS DISTINCT FROM 'CE'", (day,))
+        prices = cursor.fetchall()
+        fo_file(tmp_path, day, {end: price for end, strike, price in prices if strike is None}, {(end, strike): (price, 500) for end, strike, price in prices if strike})
+
+    tables = save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, tmp_path))
+    save.replace_tables(cursor, tables)
+    cursor.execute("ANALYZE stress_result, greek_exposure, pnl_attribution, portfolio_position")
+    return cursor, tables
+
+
+def test_good_results_pass_every_check_and_saving_twice_changes_nothing(saved):
+    cursor, tables = saved
+    expected = {no: (0, "PASS") for no in range(1, 13)} | {13: (2, "KNOWN")}        # the 2020 put is not like ours, and the list is too short for -20%
+    assert stress_verdicts(cursor) == expected
+    assert save.replace_tables(cursor, tables) == {"stress_result": 10 * 5, "greek_exposure": 5, "pnl_attribution": 259 * (3 * 2 + 1 + 4)}
+    assert stress_verdicts(cursor) == expected
+
+    cursor.execute("SELECT test, crash_day, bool_or(put_estimated), sum(pnl)::float FROM stress_result GROUP BY test, crash_day, test_no ORDER BY test_no")
+    rows = cursor.fetchall()
+    assert [row[:3] for row in rows[:3]] == [("2020-03-23 Made up", MONDAY, True), ("2024-03-05 Also in the database", IN_DATABASE.day, False),
+                                             ("NIFTY falls 5%", None, False)]
+    assert [test for test, *_ in rows[2:]] == [shock.name for shock in shocks.SHOCKS]
+    cursor.execute("SELECT pnl::float FROM v_portfolio_pnl WHERE trade_date = '2024-03-05'")
+    assert rows[1][3] == pytest.approx(cursor.fetchone()[0], abs=1)
+    cursor.execute("SELECT holding, beta FROM greek_exposure WHERE holding LIKE 'NIFTY%' ORDER BY holding")
+    assert cursor.fetchall() == [("NIFTY FUT", 1), ("NIFTY PUT", None)]             # empty, not "NaN"
+
+
+DAMAGES = [
+    (1, "DELETE FROM stress_result WHERE test = 'NIFTY falls 5%' AND holding = 'ABC'"),
+    (1, "INSERT INTO stress_result SELECT test, test_no, crash_day, as_of, nifty_move, put_estimated, 'SOLD', 0 FROM stress_result WHERE test_no = 1 AND holding = 'ABC'"),
+    (2, "DELETE FROM stress_result WHERE test = 'Gold falls 10%'"),
+    (2, "UPDATE stress_result SET test = 'A new shock' WHERE test = 'Gold falls 10%'"),
+    (2, "DELETE FROM stress_result WHERE crash_day IS NOT NULL"),
+    (3, "UPDATE stress_result SET as_of = as_of - 1 WHERE test_no = 1"),
+    (3, "UPDATE greek_exposure SET as_of = as_of - 1 WHERE holding = 'ABC'"),
+    (3, "UPDATE portfolio_position SET as_of = as_of - 1"),
+    (4, "UPDATE stress_result SET pnl = pnl + 2 WHERE test = 'NIFTY falls 5%' AND holding = 'ABC'"),
+    (4, "UPDATE stress_result SET pnl = pnl + 2 WHERE test = 'NIFTY falls 10%, volatility up 40%' AND holding = 'NIFTY PUT'"),
+    (4, "UPDATE stress_result SET pnl = pnl + 2 WHERE test = 'NIFTY falls 20%' AND holding = 'NIFTY PUT'"),
+    (4, "UPDATE stress_result SET pnl = pnl + 2 WHERE test = 'Banks fall 15%' AND holding = 'XYZ'"),
+    (4, "UPDATE stress_result SET pnl = pnl + 2 WHERE test = 'Banks fall 15%' AND holding = 'NIFTY FUT'"),
+    (4, "UPDATE stress_result SET nifty_move = nifty_move + 0.000001 WHERE test = 'Banks fall 15%'"),
+    (4, "UPDATE stress_result SET put_estimated = FALSE WHERE test = 'NIFTY falls 20%'"),
+    (5, "UPDATE stress_result SET pnl = pnl + 2 WHERE crash_day = '2024-03-05' AND holding = 'NIFTY PUT'"),
+    (5, "UPDATE stress_result SET pnl = pnl + 2 WHERE crash_day = '2020-03-23' AND holding = 'NIFTY FUT'"),
+    (6, "DELETE FROM greek_exposure WHERE holding = 'NIFTY PUT'"),
+    (6, "INSERT INTO greek_exposure SELECT 'SOLD', as_of, beta, delta, gamma, vega, theta FROM greek_exposure WHERE holding = 'ABC'"),
+    (7, "UPDATE greek_exposure SET beta = beta + 0.0001 WHERE holding = 'GOLDBEES'"),
+    (7, "UPDATE greek_exposure SET beta = 0 WHERE holding = 'NIFTY PUT'"),
+    (7, "UPDATE greek_exposure SET delta = delta + 2 WHERE holding = 'XYZ'"),
+    (7, "UPDATE greek_exposure SET delta = delta + 2 WHERE holding = 'NIFTY PUT'"),
+    (7, "UPDATE greek_exposure SET gamma = gamma + 2 WHERE holding = 'NIFTY PUT'"),
+    (7, "UPDATE greek_exposure SET vega = vega + 2 WHERE holding = 'ABC'"),
+    (7, "UPDATE greek_exposure SET theta = theta - 2 WHERE holding = 'NIFTY PUT'"),
+    (8, "DELETE FROM pnl_attribution WHERE trade_date = '2024-03-05' AND cause = 'time'"),
+    (8, "DELETE FROM pnl_attribution WHERE trade_date = '2024-03-05'"),
+    (8, "INSERT INTO pnl_attribution VALUES ('2024-03-05', 'ABC', 'rest', 0)"),
+    (9, "UPDATE pnl_attribution SET pnl = pnl + 2 WHERE trade_date = '2024-03-05' AND holding = 'NIFTY PUT' AND cause = 'time'"),
+    (10, "UPDATE pnl_attribution SET pnl = pnl + CASE cause WHEN 'own' THEN 2 ELSE -2 END WHERE trade_date = '2024-03-05' AND holding = 'ABC'"),
+    (11, "UPDATE pnl_attribution SET pnl = CASE cause WHEN 'rest' THEN -100001 ELSE pnl END WHERE trade_date = '2024-03-05'"),
+]
+
+
+def test_each_kind_of_bad_result_is_caught(saved):
+    cursor, _ = saved
+    for check, damage in DAMAGES:
+        cursor.execute("SAVEPOINT good")
+        cursor.execute(damage)
+        assert cursor.rowcount > 0, damage
+        assert stress_verdicts(cursor)[check][1] == "FAIL", damage
+        cursor.execute("ROLLBACK TO good")
+
+
+def test_a_wrong_price_of_a_put_that_hardly_traded_is_a_known_limit(saved):
+    cursor, _ = saved
+    cursor.execute("SELECT trade_date FROM v_similar_put WHERE NOT is_similar AND trade_date > '2024-02-01' ORDER BY trade_date LIMIT 1")
+    for day in (date(2024, 3, 5), cursor.fetchone()[0]):                            # a day with a similar put, and one with the usual put
+        cursor.execute("UPDATE pnl_attribution SET pnl = 100001 WHERE trade_date = %s AND cause = 'rest'", (day,))
+    result = stress_verdicts(cursor)
+    assert (result[11], result[12]) == ((2, "FAIL"), (2, "KNOWN"))
+    cursor.execute("UPDATE fact_fno_daily SET volume = 99 WHERE trade_date = '2024-03-04'")         # it traded little the day before
+    assert stress_verdicts(cursor)[11] == (1, "FAIL")
+    cursor.execute("UPDATE fact_fno_daily SET volume = 99 WHERE trade_date = %s", (day,))           # or on the day itself
+    result = stress_verdicts(cursor)
+    assert (result[11], result[12]) == ((0, "PASS"), (2, "KNOWN"))
+
+
+def test_empty_tables_are_noticed(full_year):                                       # noqa: F811
+    create_views(full_year, "18_stress.sql")
+    result = stress_verdicts(full_year)
+    assert {no for no, (_, verdict) in result.items() if verdict == "FAIL"} == {2, 6, 8}
+
+
+def test_the_summary_of_what_will_be_saved(capsys):
+    stress = pd.DataFrame({"test": ["Crash", "Crash", "Shock"], "put_estimated": [True, True, False], "pnl": [-3e5, 1e5, 5e5]})
+    greek = pd.DataFrame({"as_of": [FRIDAY] * 2, "delta": [6e5, 1e5], "gamma": [0, 1e4], "vega": [0, 2e4], "theta": [0, -3e3]})
+    causes = pd.DataFrame({"trade_date": [FRIDAY, MONDAY, MONDAY], "pnl": [1e5, 2e5, -3.5e5]})
+    save.show({"stress_result": stress, "greek_exposure": greek, "pnl_attribution": causes})
+    out = capsys.readouterr().out
+    rows = [line.split() for line in out.splitlines()]
+    assert "Crash -2.00 the put is an estimate".split() in rows and ["Shock", "5.00"] in rows
+    assert "delta 7.00, gamma 0.10, vega 0.20, theta -0.03" in out
+    assert "2 days split by cause, 2020-03-20 to 2020-03-23. The newest: -1.50" in out

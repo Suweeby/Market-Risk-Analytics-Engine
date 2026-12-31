@@ -13,7 +13,8 @@ import requests
 from scipy.stats import norm
 
 from src.ingest import download as dl
-from src.stress import crashes, greeks, shocks
+from src.stress import attribution, crashes, greeks, shocks
+from src.stress.attribution import Market, UsedPut
 from src.stress.crashes import CrashDay, HeldPut
 from src.stress.greeks import Put
 from src.stress.shocks import Shock
@@ -274,12 +275,14 @@ def test_a_change_beyond_the_list_is_refused(change):
         greeks.put_price(put_with(LIST), **change)
 
 
+def average_payout(strike: float, future: float, size: float) -> float:
+    far = (strike - future) / (size * future)
+    return size * future * (far * norm.cdf(far) + norm.pdf(far))
+
+
 @pytest.mark.parametrize("nifty_move, stretch", [(-0.01, 1), (0.01, 1), (0, 1.1), (0, (31 / 32) ** 0.5), (-0.1, 1.4)])
 def test_it_is_right_in_a_market_where_the_answer_is_known(nifty_move, stretch):
     """NIFTY's possible moves follow a bell curve with a usual size of 4%. A put is then worth its average payout."""
-    def average_payout(strike, future, size):
-        far = (strike - future) / (size * future)
-        return size * future * (far * norm.cdf(far) + norm.pdf(far))
     put = put_with({k: average_payout(k, 10_000, 0.04) for k in range(8_000, 12_100, 50)}, strike=9_400)
     right = average_payout(9_400, 10_000 * (1 + nifty_move), 0.04 * stretch)
     assert greeks.put_price(put, nifty_move, stretch) == pytest.approx(right, rel=0.003)
@@ -462,3 +465,186 @@ def test_the_shock_report(capsys):
     shocks.show(*shocks.run(todo[2:3], BOOK, MARKET, NIFTY, put_with(LIST)), put_with(LIST), one_percent=-41_000, var_95=None)
     out = capsys.readouterr().out                               # no saved VaR, and no notes about shocks that were not asked for
     assert "VaR (" not in out and "NSE's list" not in out and "Ten times" not in out and "every 1% of that" not in out
+
+
+# ---------- 5.4: why did we gain or lose? ----------
+
+THURSDAY, NEXT_MONDAY = date(2020, 3, 19), date(2020, 3, 23)                        # 4 days apart
+MAY = date(2020, 5, 28)                                                             # April's put has 42 days left on that Thursday, May's 70
+
+
+def bell_market(day: date, future: float, daily_size: float, months=(APRIL, MAY)) -> Market:
+    """A market in which NIFTY's possible moves follow a bell curve: every price is known."""
+    size = {month: daily_size * (month - day).days ** 0.5 for month in months}
+    return Market(futures=pd.Series(future, index=list(months)),
+                  puts={month: pd.Series({k: average_payout(k, future, size[month]) for k in range(7_000, 13_100, 50)}) for month in months},
+                  pairs={month: 2 * average_payout(future, future, size[month]) / future for month in months})
+
+
+@pytest.mark.parametrize("expiry", [APRIL, date(2020, 4, 23), date(2020, 5, 7)], ids=["monthly", "a week shorter", "a week longer"])
+def test_the_puts_split_is_right_in_a_market_where_the_answer_is_known(expiry):
+    """NIFTY falls 3%, 4 days pass, and every possible move gets a quarter bigger. 50 puts at strike 9,500."""
+    before, now = bell_market(THURSDAY, 10_000, 0.006), bell_market(NEXT_MONDAY, 9_700, 0.0075)
+    split = attribution.split_put(UsedPut(NEXT_MONDAY, THURSDAY, expiry, 9_500, 10_000), before, now, -0.03, exposure=500_000)
+    left, later = (expiry - THURSDAY).days ** 0.5, (expiry - NEXT_MONDAY).days ** 0.5
+    worth = [50 * average_payout(9_500, *market) for market in
+             [(10_000, 0.006 * left), (9_700, 0.006 * left), (9_700, 0.006 * later), (9_700, 0.0075 * later)]]
+    assert split == pytest.approx(dict(zip(["nifty", "time", "volatility"], np.diff(worth))), rel=0.01)
+    assert split["nifty"] > 0 > split["time"] and split["volatility"] > 0
+
+
+def test_a_weekly_put_uses_the_line_between_two_futures_and_its_own_scale():
+    """NIFTY's futures cost 10,000 (April) and 10,280 (May). A put halfway is measured against 10,140, and its move against the nearest future."""
+    halfway = date(2020, 5, 14)
+    before, now = bell_market(THURSDAY, 10_000, 0.006), bell_market(NEXT_MONDAY, 10_000, 0.006)
+    may = {k * 1.028: price * 1.028 for k, price in before.puts[MAY].items()}       # the same market, 2.8% higher
+    before = before._replace(futures=pd.Series({APRIL: 10_000.0, MAY: 10_280.0}), puts={APRIL: before.puts[APRIL], MAY: pd.Series(may)})
+    split = attribution.split_put(UsedPut(NEXT_MONDAY, THURSDAY, halfway, 9_633, 10_000), before, now, -0.02, exposure=1_000_000)
+    size = 0.006 * 56 ** 0.5
+    assert split["nifty"] == pytest.approx(100 * (average_payout(9_633, 10_140 * 0.98, size) - average_payout(9_633, 10_140, size)), rel=0.01)
+
+
+def test_halfway_between_two_months_the_later_one_is_used():
+    halfway = date(2020, 5, 14)
+    before, now = bell_market(THURSDAY, 10_000, 0.006), bell_market(NEXT_MONDAY, 10_000, 0.006)
+    now.pairs[MAY] *= 1.5                           # only May gets more nervous
+    for market in (before, now):
+        for order in (1, -1):
+            pairs = dict(list(market.pairs.items())[::order])
+            swapped = market._replace(pairs=pairs)
+            used = UsedPut(NEXT_MONDAY, THURSDAY, halfway, 9_500, 10_000)
+            split = attribution.split_put(used, *((swapped, now) if market is before else (before, swapped)), 0, 1_000_000)
+            assert split["volatility"] > 1_000
+    used = used._replace(expiry_date=date(2020, 5, 13))         # a day nearer to April
+    assert attribution.split_put(used, before, now, 0, 1_000_000)["volatility"] == pytest.approx(0, abs=1)
+
+
+def test_a_month_must_have_prices_on_both_days():
+    before, now = bell_market(THURSDAY, 10_000, 0.006), bell_market(NEXT_MONDAY, 9_900, 0.006, months=(MAY,))
+    used = UsedPut(NEXT_MONDAY, THURSDAY, APRIL, 9_500, 10_000)
+    assert attribution.split_put(used, before, now, -0.01, 500_000)["nifty"] > 0                    # April has none on Monday, so May is used
+    assert attribution.split_put(used, before, now._replace(pairs={}), -0.01, 500_000) == {"nifty": 0, "time": 0, "volatility": 0}
+
+
+def test_shares_are_split_into_nifty_and_their_own_news():
+    own = pd.Series([0.01, -0.01, -0.01, 0.01])
+    nifty = pd.Series([0.02, 0.02, -0.02, -0.02])                                   # own news that has nothing to do with NIFTY
+    pnl = pd.DataFrame({"ABC": 1_000_000 * (1.5 * nifty + own), "XYZ": 200_000 * nifty})
+    from_nifty, rest = attribution.split_shares(pnl, nifty)
+    assert from_nifty.ABC.tolist() == pytest.approx([30_000, 30_000, -30_000, -30_000])
+    assert rest.ABC.tolist() == pytest.approx([10_000, -10_000, -10_000, 10_000])
+    assert rest.XYZ.tolist() == pytest.approx([0, 0, 0, 0], abs=1e-6)
+
+
+def small_history() -> tuple[pd.DataFrame, pd.Series, list[UsedPut], dict[date, Market]]:
+    """Two days of profits. The put gained 7,000 on Friday, and lost 1,000 on Monday."""
+    nifty = pd.Series({FRIDAY: -0.01, MONDAY: 0.03})
+    profits = {"ABC": ("share", [-20_000, 40_000]), "GOLDBEES": ("gold", [1_000, 3_000]), "NIFTY FUT": ("future", [20_000, -60_000]),
+               "NIFTY PUT": ("put", [7_000, -1_000])}
+    history = pd.DataFrame([(day, name, kind, amount) for name, (kind, amounts) in profits.items() for day, amount in zip(nifty.index, amounts)],
+                           columns=["trade_date", "holding", "kind", "pnl"]).astype({"pnl": float})
+    used = [UsedPut(FRIDAY, THURSDAY, APRIL, 9_500, 10_000), UsedPut(MONDAY, FRIDAY, APRIL, 9_400, 9_900)]
+    markets = {THURSDAY: bell_market(THURSDAY, 10_000, 0.006), FRIDAY: bell_market(FRIDAY, 9_900, 0.006), MONDAY: bell_market(MONDAY, 10_197, 0.005)}
+    return history, nifty, used, markets
+
+
+def test_every_rupee_gets_one_cause():
+    history, nifty, used, markets = small_history()
+    parts = attribution.attribute(history, nifty, used, markets, 500_000)
+    assert parts.groupby(["trade_date", "holding"]).pnl.sum().to_dict() == pytest.approx(history.set_index(["trade_date", "holding"]).pnl.to_dict())
+    assert {kind: set(rows.cause) for kind, rows in parts.groupby("kind")} == {
+        "share": {"nifty", "own"}, "gold": {"nifty", "own"}, "future": {"nifty"}, "put": {"nifty", "time", "volatility", "rest"}}
+    ours = parts.set_index(["trade_date", "holding", "cause"]).pnl
+    assert ours[FRIDAY, "ABC", "nifty"] == pytest.approx(-0.01 * 60_000 / 0.04) and ours[MONDAY, "NIFTY FUT", "nifty"] == -60_000
+    for put, move, real in zip(used, nifty, [7_000, -1_000]):
+        split = attribution.split_put(put, markets[put.day_before], markets[put.trade_date], move, 500_000)
+        assert {cause: ours[put.trade_date, "NIFTY PUT", cause] for cause in split} == pytest.approx(split)
+        assert ours[put.trade_date, "NIFTY PUT", "rest"] == pytest.approx(real - sum(split.values()))
+
+
+def test_the_prices_are_sorted_by_day_and_month():
+    futures = pd.DataFrame([(FRIDAY, MAY, 10_100.0), (FRIDAY, APRIL, 10_040.0), (MONDAY, APRIL, 9_000.0)], columns=["trade_date", "expiry_date", "future"])
+    options = pd.DataFrame([(FRIDAY, APRIL, side, strike, price) for side, strike, price in [
+        ("PE", 5_000.0, 0.05), ("PE", 9_000.0, 90.0), ("PE", 9_900.0, 250.0), ("PE", 10_000.0, 300.0), ("PE", 10_100.0, 350.0),
+        ("CE", 9_900.0, 390.0), ("CE", 10_100.0, 270.0)]]           # nobody traded the call at 10,000
+        + [(FRIDAY, MAY, "PE", 10_000.0, 500.0), (MONDAY, MAY, "PE", 9_000.0, 1.0), (MONDAY, MAY, "CE", 9_000.0, 1.0)],
+        columns=["trade_date", "expiry_date", "side", "strike", "price"])
+    markets = attribution.build_markets(futures, options)
+    friday = markets[FRIDAY]
+    assert friday.futures.to_dict() == {APRIL: 10_040, MAY: 10_100} and list(friday.futures.index) == [APRIL, MAY]
+    assert friday.puts[APRIL].to_dict() == {5_020: 0.05, 9_000: 90, 9_900: 250, 10_000: 300, 10_100: 350}      # from half of NIFTY upwards
+    assert friday.pairs == {APRIL: pytest.approx(620 / 10_040)}     # 10,100 is nearer to 10,040 than 9,900. May has no call
+    assert markets[MONDAY].pairs == {}                              # its May future had no price
+
+
+def test_the_put_behind_each_day_is_read_from_the_database(full_year):              # noqa: F811
+    # More monthly options: 19,500 never trades, and NSE's price for 19,050 can't be trusted. And puts that expire two weeks earlier.
+    full_year.execute("""
+        INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type)
+        SELECT 'NIFTY', 'OPTIDX', expiry_date - days, strike, side
+        FROM dim_instrument, (VALUES (0, 20000, 'PE'), (0, 20000, 'CE'), (0, 19500, 'PE'), (0, 19050, 'PE'), (14, 19100, 'PE')) AS more (days, strike, side)
+        WHERE instrument_type = 'FUTIDX';
+        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume)
+        SELECT DISTINCT f.trade_date, d.instrument_id,
+               CASE WHEN d.strike_price = 19100 THEN 80 + extract(day FROM f.trade_date) WHEN d.option_type = 'CE' THEN 520 ELSE 500 END,
+               CASE d.strike_price WHEN 19500 THEN 0 ELSE 5 END
+        FROM (SELECT DISTINCT trade_date FROM fact_fno_daily) f
+        JOIN dim_instrument d ON d.instrument_type = 'OPTIDX' AND d.expiry_date BETWEEN f.trade_date AND f.trade_date + 90
+        WHERE NOT EXISTS (SELECT FROM fact_fno_daily old WHERE old.instrument_id = d.instrument_id);
+        ANALYZE dim_instrument, fact_fno_daily""")
+    full_year.execute("SELECT trade_date, daily_move::float, is_similar FROM v_similar_put WHERE daily_move IS NOT NULL")
+    moves = {day: (move, similar) for day, move, similar in full_year.fetchall()}
+    used = attribution.read_used_puts(full_year)
+    assert [put.trade_date for put in used] == sorted(moves) and {similar for _, similar in moves.values()} == {True, False}
+    full_year.execute("SELECT f.trade_date, d.expiry_date, d.strike_price::float, f.settle_price::float FROM fact_fno_daily f "
+                      "JOIN dim_instrument d USING (instrument_id) WHERE d.option_type = 'PE'")
+    price = {key: value for *key, value in full_year.fetchall() for key in [tuple(key)]}
+    for put in used:                                                # the same put, day before and future price that the replay used
+        change = price[put.trade_date, put.expiry_date, put.strike] - price[put.day_before, put.expiry_date, put.strike]
+        assert change / put.nifty == pytest.approx(moves[put.trade_date][0], abs=1e-7)
+
+    assert {(put.expiry_date.day, put.strike) for put in used} == {(25, 19_000), (11, 19_100)}
+
+    markets = attribution.read_markets(full_year)
+    market, end = markets[date.fromisoformat(LAST_DAY)], date(2025, 1, 25)
+    assert market.futures[end] == price_of_future(full_year, end) and market.pairs[end] == pytest.approx(1_020 / market.futures[end])
+    assert market.puts[end].index.tolist() == [market.futures[end] / 2, 19_000, 20_000]
+    assert max((expiry - day).days for day, m in markets.items() for expiry in m.puts) <= 75
+
+    profits = attribution.read_history(full_year)
+    exposure = crashes.read_portfolio(full_year)[0].set_index("kind").exposure["put"]
+    parts = attribution.attribute(profits, attribution.read_nifty(full_year), used, markets, exposure)
+    full_year.execute("SELECT trade_date, pnl::float FROM v_portfolio_pnl")
+    assert parts.groupby("trade_date").pnl.sum().to_dict() == pytest.approx(dict(full_year.fetchall()))
+    full_year.execute("UPDATE portfolio_position SET as_of = '2024-06-12'")
+    assert str(attribution.read_used_puts(full_year)[-1].trade_date) == "2024-06-12"
+
+
+def price_of_future(cursor, expiry: date) -> float:
+    cursor.execute("SELECT settle_price::float FROM fact_fno_daily JOIN dim_instrument USING (instrument_id) "
+                   "WHERE instrument_type = 'FUTIDX' AND expiry_date = %s AND trade_date = %s", (expiry, LAST_DAY))
+    return cursor.fetchone()[0]
+
+
+def test_the_attribution_report(capsys):
+    amounts = {("ABC", "share", "nifty"): -5, ("ABC", "share", "own"): 1.5, ("XYZ", "share", "own"): -2.25, ("GOLDBEES", "gold", "nifty"): -0.1,
+               ("GOLDBEES", "gold", "own"): 0.35, ("NIFTY FUT", "future", "nifty"): 1.5, ("NIFTY PUT", "put", "nifty"): 0.75,
+               ("NIFTY PUT", "put", "time"): -0.04, ("NIFTY PUT", "put", "volatility"): 0.5, ("NIFTY PUT", "put", "rest"): -1.25}
+    parts = pd.DataFrame([(day, *key, 1e5 * size * amount) for day, size in ((FRIDAY, 1), (MONDAY, -0.5)) for key, amount in amounts.items()],
+                         columns=["trade_date", "holding", "kind", "cause", "pnl"])
+    nifty = pd.Series({FRIDAY: -0.0123, MONDAY: 0.02})
+    attribution.show(parts, nifty, FRIDAY)
+    out = capsys.readouterr().out
+    rows = [line.split() for line in out.splitlines()]
+    assert "on 2020-03-20? In lakh rupees. NIFTY moved -1.23%" in out
+    for row in ("NIFTY moved -5.00 -0.10 1.50 0.75 -2.85", "Their own moves -0.75 0.35 -0.40", "Time passed -0.04 -0.04", "Volatility changed 0.50 0.50",
+                "Not explained -1.25 -1.25", "TOTAL -5.75 0.25 1.50 -0.04 -4.04"):
+        assert row.split() in rows
+    assert "biggest own moves: XYZ -2.25, ABC +1.50, GOLDBEES +0.35." in out and "Over 1 lakh is not explained" in out
+    assert ["NIFTY", "moved", f"{2.85 * 1.5 / 2 ** 0.5:.2f}", f"{2.85 / 4.04:.0%}"] in rows                 # both days are the same, times -0.5
+    assert ["TOTAL", f"{4.04 * 1.5 / 2 ** 0.5:.2f}", "100%"] in rows
+    assert "2020-03-20 -1.2% -4.04 -2.85 -0.40 -0.04 0.50 -1.25".split() in rows
+    attribution.show(parts, nifty, MONDAY)
+    assert "Over 1 lakh" not in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="no result for 2020-03-21. Was it a trading day between 2020-03-20 and 2020-03-23"):
+        attribution.show(parts, nifty, date(2020, 3, 21))

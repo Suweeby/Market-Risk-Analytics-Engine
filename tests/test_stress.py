@@ -13,9 +13,10 @@ import requests
 from scipy.stats import norm
 
 from src.ingest import download as dl
-from src.stress import crashes, greeks
+from src.stress import crashes, greeks, shocks
 from src.stress.crashes import CrashDay, HeldPut
 from src.stress.greeks import Put
+from src.stress.shocks import Shock
 from test_download import FakeResponse, FakeSession, make_zip, no_waiting      # noqa: F401  (no_waiting: a fixture that skips the pauses)
 from test_risk import LAST_DAY, full_year                                       # noqa: F401  (a fixture: a saved portfolio and VaR)
 
@@ -351,3 +352,113 @@ def test_the_greeks_report(capsys):
     assert delta[1] == f"{10_000 * beta - 20_000 + (rises - falls) / 2:,.0f}"
     assert ["ABC", f"{beta:.2f}", f"{10_000 * beta:,.0f}"] in rows
     assert "8.0%" in next(r for r in rows if r[:2] == ["Today's", "option"])       # the put at NIFTY costs 400, so 2 x 4%
+
+
+# ---------- 5.3: what-if shocks ----------
+
+DAYS = np.arange(200)
+BANKS, OTHERS = pd.Series(np.sin(DAYS) / 100), pd.Series(np.cos(DAYS) / 100)
+NIFTY = 0.3 * BANKS + 0.7 * OTHERS                                                  # so banks are 30% of this NIFTY
+MARKET = pd.DataFrame({"ABC": BANKS + 0.002, "XYZ": OTHERS, "GOLDBEES": 0.5 * NIFTY})
+BOOK = pd.concat([POSITIONS, pd.DataFrame([("XYZ", "share", "IT", 4_000_000.0)], columns=list(POSITIONS))])
+
+
+def shock_book(shock: Shock, put: Put | None = None) -> tuple[pd.Series, pd.Series]:
+    """Put BOOK through one shock. Returns the rupees per position, and what NIFTY and the put did."""
+    pnl, used = shocks.run([shock], BOOK, MARKET, NIFTY, put or put_with(LIST))
+    return pnl.set_index("holding").pnl, used.loc[shock.name]
+
+
+def test_when_nifty_falls_everything_falls_by_its_beta():
+    pnl, used = shock_book(Shock("Crash", nifty=-0.1))
+    beta = greeks.betas(MARKET, NIFTY)
+    assert beta["GOLDBEES"] == pytest.approx(0.5) and beta["ABC"] != pytest.approx(beta["XYZ"], abs=0.1)
+    assert pnl.to_dict() == pytest.approx({
+        "ABC": -100_000 * beta["ABC"], "XYZ": -400_000 * beta["XYZ"], "GOLDBEES": -25_000,
+        "NIFTY FUT": 200_000,                                   # sold, so it gains
+        "NIFTY PUT": 100 * (400 * 0.9 - 100)})                  # 100 units, and the price test_the_puts_new_price_is_read_from_the_list has
+    assert used.nifty_move == -0.1 and used.on_list
+
+
+def test_only_the_put_feels_volatility():
+    pnl, used = shock_book(Shock("Fear", stretch=2))
+    assert pnl.drop("NIFTY PUT").eq(0).all() and pnl["NIFTY PUT"] == pytest.approx(100 * (320 - 100))
+    assert used.nifty_move == 0
+
+
+def test_two_changes_at_once_are_priced_together():
+    pnl, _ = shock_book(Shock("Both", nifty=-0.1, stretch=2))
+    assert pnl["NIFTY PUT"] == pytest.approx(100 * (400 * 0.9 * 2 - 100))
+    assert pnl["ABC"] == shock_book(Shock("Crash", nifty=-0.1))[0]["ABC"]
+
+
+def test_when_the_banks_fall_nifty_falls_by_their_share_of_it():
+    pnl, used = shock_book(Shock("Banks", sector="Banks", sector_move=-0.2))
+    assert used.nifty_share == pytest.approx(0.3) and used.nifty_move == pytest.approx(-0.06)
+    assert pnl.drop("NIFTY PUT").to_dict() == pytest.approx({"ABC": -200_000, "XYZ": 0, "GOLDBEES": 0, "NIFTY FUT": 120_000})
+    assert pnl["NIFTY PUT"] == pytest.approx(100 * (greeks.put_price(put_with(LIST), -0.06) - 100))
+
+
+def test_the_share_of_nifty_uses_the_size_of_each_holding():
+    """Two banks: one of 3 million that moves with NIFTY's bank part, and one of 1 million that hardly moves."""
+    positions = pd.DataFrame([("BIG", "share", "Banks", 3e6), ("SMALL", "share", "Banks", 1e6), ("XYZ", "share", "IT", 1e6)],
+                             columns=["holding", "kind", "sector", "exposure"])
+    moves = pd.DataFrame({"XYZ": OTHERS, "SMALL": 0 * BANKS, "BIG": BANKS})
+    moves.loc[3, "XYZ"] = None                                  # a day without a move is left out
+    assert shocks.nifty_share("Banks", positions, moves, NIFTY) == pytest.approx(0.3 / 0.75)
+    assert shocks.nifty_share("IT", positions, moves, NIFTY) == pytest.approx(0.7)
+
+
+def test_gold_is_not_in_nifty_so_nothing_helps_when_it_falls():
+    pnl, used = shock_book(Shock("Gold", sector="Gold", sector_move=-0.1))
+    assert pnl.to_dict() == {"ABC": 0, "XYZ": 0, "GOLDBEES": pytest.approx(-50_000), "NIFTY FUT": 0, "NIFTY PUT": 0}
+    assert used.nifty_move == used.nifty_share == 0
+
+
+def test_beyond_the_list_the_put_is_worth_strike_minus_nifty():
+    pnl, used = shock_book(Shock("Crash", nifty=-0.2))          # strike 9,000 and NIFTY at 8,000
+    assert used.put_price == pytest.approx(1_000) and not used.on_list
+    assert pnl["NIFTY PUT"] == pytest.approx(100 * (1_000 - 100))
+    with pytest.raises(ValueError, match="too big to read off"):
+        shock_book(Shock("Boom", nifty=0.2))                    # NIFTY above the strike: that rule would say less than nothing
+
+
+def test_an_unknown_sector_is_refused():
+    with pytest.raises(ValueError, match="no sector called Bank"):
+        shock_book(Shock("Typing mistake", sector="Bank", sector_move=-0.1))
+
+
+@pytest.mark.parametrize("shock", shocks.SHOCKS, ids=lambda shock: shock.name)
+def test_each_shock_does_what_its_name_says(shock):
+    """'NIFTY falls 10%, volatility up 40%' must be -10% and 1.4 times."""
+    said = {}
+    for part in shock.name.split(", "):
+        what, size = part.rsplit(" ", 1)
+        said[what.lower()] = float(size.rstrip("%")) / 100
+    does = {"nifty falls": -shock.nifty, "volatility up": shock.stretch - 1, f"{shock.sector} fall".lower(): -shock.sector_move,
+            f"{shock.sector} falls".lower(): -shock.sector_move}
+    assert said == pytest.approx({what: size for what, size in does.items() if size and what in said})
+    assert sum(size != 0 for size in (shock.nifty, shock.stretch - 1, shock.sector_move)) == len(said)      # and nothing else
+
+
+def test_the_shock_report(capsys):
+    todo = [Shock("NIFTY falls 10%", nifty=-0.1), Shock("NIFTY falls 20%", nifty=-0.2), Shock("Fear", stretch=2),
+            Shock("Banks fall 20%", sector="Banks", sector_move=-0.2)]
+    pnl, used = shocks.run(todo, BOOK, MARKET, NIFTY, put_with(LIST))
+    shocks.show(pnl, used, put_with(LIST), one_percent=-41_000, var_95=100_000)
+    out = capsys.readouterr().out
+    rows = [line.split() for line in out.splitlines()]
+    beta = greeks.betas(MARKET, NIFTY)
+    shares = -(1e6 * beta["ABC"] + 4e6 * beta["XYZ"]) * 0.1 / 1e5
+    ten, twenty = shares - 0.25 + 2 + 0.26, 2 * shares - 0.5 + 4 + 0.9
+    assert ["NIFTY", "falls", "10%", "-10.0%", f"{shares:.2f}", "-0.25", "2.00", "0.26", f"{ten:.2f}", f"{shares - 0.25:.2f}", f"{-ten:.1f}"] in rows
+    assert ["NIFTY", "falls", "20%", "-20.0%", f"{2 * shares:.2f}", "-0.50", "4.00", "0.90", f"{twenty:.2f}", f"{2 * shares - 0.5:.2f}",
+            f"{-twenty:.1f}", "*"] in rows
+    assert ["Fear", "0.0%", "0.00", "0.00", "0.00", "0.22", "0.22", "0.00"] in rows                         # a gain is not compared with the VaR
+    assert "ends at strike 10,000" in out and f'"NIFTY falls 20%": {twenty:.2f} lakh, {-twenty / 1000:.1%}' in out
+    assert f"costs 0.41 lakh. Ten times that is 4.10, but a 10% fall costs {-ten:.2f}" in out
+    assert "Banks fall 20%: with every 1% of that, NIFTY itself falls 0.30%" in out
+
+    shocks.show(*shocks.run(todo[2:3], BOOK, MARKET, NIFTY, put_with(LIST)), put_with(LIST), one_percent=-41_000, var_95=None)
+    out = capsys.readouterr().out                               # no saved VaR, and no notes about shocks that were not asked for
+    assert "VaR (" not in out and "NSE's list" not in out and "Ten times" not in out and "every 1% of that" not in out

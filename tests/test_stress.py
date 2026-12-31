@@ -6,13 +6,16 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import requests
+from scipy.stats import norm
 
 from src.ingest import download as dl
-from src.stress import crashes
+from src.stress import crashes, greeks
 from src.stress.crashes import CrashDay, HeldPut
+from src.stress.greeks import Put
 from test_download import FakeResponse, FakeSession, make_zip, no_waiting      # noqa: F401  (no_waiting: a fixture that skips the pauses)
 from test_risk import LAST_DAY, full_year                                       # noqa: F401  (a fixture: a saved portfolio and VaR)
 
@@ -238,3 +241,113 @@ def test_the_report(capsys):
     assert "The worst is 2020-03-23: -50.00 lakh, 5.0% of the Rs 10 crore and 5.0 times the main 95% VaR (10.00)." in printed
     assert "Most of it came from ABC -90.00 (-10%), GOLDBEES -5.00 (-10%)." in printed
     assert printed.count("not like ours") == 1 and rows[-2][-1] == "was"        # only Friday's put is marked
+
+
+# ---------- 5.2: the Greeks ----------
+
+def put_with(listed: dict[float, float], strike: float = 9_000, days_left: int = 32, units: int = 100) -> Put:
+    return Put(units, strike, APRIL, days_left, 10_000, pd.Series(listed, dtype=float))
+
+
+LIST = {8_000: 25, 9_000: 100, 9_500: 160, 10_000: 400}
+
+
+@pytest.mark.parametrize("change, price", [
+    ({}, 100),                                      # nothing happened: NSE's own price
+    ({"nifty_move": -0.1}, 400 * 0.9),              # NIFTY falls to our strike: what the put at NIFTY costs, on a 10% lower NIFTY
+    ({"nifty_move": 0.125}, 25 * 1.125),            # NIFTY rises to 11,250: our strike is now 20% away, like 8,000 was
+    ({"stretch": 2}, 160 * 2),                      # moves twice as big: 1,000 points are as hard to reach as 500 were, and pay double
+    ({"nifty_move": -0.1, "stretch": 2}, 400 * 0.9 * 2),
+])
+def test_the_puts_new_price_is_read_from_the_list(change, price):
+    assert greeks.put_price(put_with(LIST), **change) == pytest.approx(price)
+
+
+def test_between_two_strikes_the_price_grows_by_the_same_percentage():
+    assert greeks.put_price(put_with(LIST, strike=8_500)) == pytest.approx(50)      # 25, 50, 100
+
+
+@pytest.mark.parametrize("change", [{"nifty_move": -0.2}, {"nifty_move": 0.2}, {"stretch": 0.4}])
+def test_a_change_beyond_the_list_is_refused(change):
+    with pytest.raises(ValueError, match="too big to read off"):
+        greeks.put_price(put_with(LIST), **change)
+
+
+@pytest.mark.parametrize("nifty_move, stretch", [(-0.01, 1), (0.01, 1), (0, 1.1), (0, (31 / 32) ** 0.5), (-0.1, 1.4)])
+def test_it_is_right_in_a_market_where_the_answer_is_known(nifty_move, stretch):
+    """NIFTY's possible moves follow a bell curve with a usual size of 4%. A put is then worth its average payout."""
+    def average_payout(strike, future, size):
+        far = (strike - future) / (size * future)
+        return size * future * (far * norm.cdf(far) + norm.pdf(far))
+    put = put_with({k: average_payout(k, 10_000, 0.04) for k in range(8_000, 12_100, 50)}, strike=9_400)
+    right = average_payout(9_400, 10_000 * (1 + nifty_move), 0.04 * stretch)
+    assert greeks.put_price(put, nifty_move, stretch) == pytest.approx(right, rel=0.003)
+
+
+def test_beta_is_the_average_move_per_move_of_nifty():
+    nifty = pd.Series([0.01, -0.02, 0.03, 0.0])
+    moves = pd.DataFrame({"TWICE": 2 * nifty + 0.001, "AGAINST": -0.5 * nifty, "AWAY": [0.015, -0.03, None, 0.0]})     # AWAY has no move on day 3
+    assert greeks.betas(moves, nifty).to_dict() == pytest.approx({"TWICE": 2, "AGAINST": -0.5, "AWAY": 1.5})
+
+
+def test_each_position_gets_its_greeks():
+    beta = pd.Series({"ABC": 1.5, "GOLDBEES": 0.1})
+    put = put_with({8_000 + 100 * i: 10 * 1.2 ** i for i in range(30)}, days_left=2)
+    table = greeks.greeks(greeks.reactions(POSITIONS, beta, put))
+    assert table.delta.drop("NIFTY PUT").to_dict() == pytest.approx({"ABC": 15_000, "GOLDBEES": 500, "NIFTY FUT": -20_000})
+    assert (table.drop("NIFTY PUT")[["gamma", "vega", "theta"]].abs() < 1e-9).all(axis=None)
+    change = {name: 100 * (greeks.put_price(put, *how) - greeks.put_price(put))                     # 100 units
+              for name, how in {"falls": (-0.01, 1), "rises": (0.01, 1), "vega": (0, 1.1), "theta": (0, 0.5 ** 0.5)}.items()}
+    ours = table.loc["NIFTY PUT"]
+    assert (ours.vega, ours.theta) == pytest.approx((change["vega"], change["theta"]))              # 1 of 2 days left: moves are the square root of 1/2 as big
+    assert ours.delta == pytest.approx((change["rises"] - change["falls"]) / 2)
+    assert ours.gamma == pytest.approx(change["rises"] + change["falls"])
+    assert ours.delta < 0 < ours.gamma and ours.theta < 0 < ours.vega                               # what holding a put always means
+
+
+def test_the_put_and_the_moves_are_read_from_the_database(full_year):           # noqa: F811
+    end = date(2025, 2, 25)                         # the last day of the put we hold (strike 19,000)
+    full_year.execute("UPDATE fact_fno_daily SET settle_price = 20900 WHERE trade_date = %s AND instrument_id = "
+                      "(SELECT instrument_id FROM dim_instrument WHERE instrument_type = 'FUTIDX' AND expiry_date = %s)", (LAST_DAY, end))
+    for expiry, strike, side, price, traded in [(end, 18_000, "PE", 40, 5), (end, 21_000, "PE", 700, 5),
+                                                (end, 18_050, "PE", 1, 5), (end, 18_500, "PE", 1, 0), (end, 18_600, "CE", 1, 5),
+                                                (date(2025, 1, 28), 18_700, "PE", 1, 5)]:
+        full_year.execute("INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type) "
+                          "VALUES ('NIFTY', 'OPTIDX', %s, %s, %s) RETURNING instrument_id", (expiry, strike, side))
+        full_year.execute("INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume) VALUES (%s, %s, %s, %s)",
+                          (LAST_DAY, full_year.fetchone()[0], price, traded))
+    put = greeks.read_put(full_year)
+    assert (put.strike, put.expiry_date, put.days_left, put.future) == (19_000, end, 60, 20_900)
+    assert put.listed.index.tolist() == [18_000, 19_000, 21_000]                # traded puts of our expiry date, at multiples of 100
+    full_year.execute("SELECT quantity, price FROM portfolio_position WHERE kind = 'put'")
+    units, price = full_year.fetchone()
+    assert (put.units, greeks.put_price(put)) == (units, pytest.approx(float(price)))
+
+    moves, nifty = greeks.read_moves(full_year)
+    assert list(moves) == ["ABC", "GOLDBEES"] and len(moves) == len(nifty) == 259
+    full_year.execute("SELECT regr_slope(r.simple_return, f.daily_return) FROM v_daily_return r JOIN v_nifty_future f USING (trade_date) "
+                      "WHERE r.current_symbol = 'ABC'")
+    assert greeks.betas(moves, nifty)["ABC"] == pytest.approx(float(full_year.fetchone()[0]))       # Postgres finds the same slope
+
+    full_year.execute("UPDATE portfolio_position SET as_of = '2024-06-12'")     # an old portfolio must not see later days
+    assert str(greeks.read_moves(full_year)[0].index.max()) == "2024-06-12"
+    full_year.execute("DELETE FROM portfolio_position")
+    with pytest.raises(SystemExit, match="no portfolio"):
+        greeks.read_positions(full_year)
+
+
+def test_the_greeks_report(capsys):
+    nifty = pd.Series(np.sin(np.arange(300)) / 100)
+    own = pd.Series(np.cos(np.arange(300)) / 100)
+    positions = POSITIONS[["holding", "kind", "exposure"]]
+    greeks.show(positions, pd.DataFrame({"ABC": 1.5 * nifty + own, "GOLDBEES": 0 * nifty}), nifty, put_with(LIST))
+    rows = [line.split() for line in capsys.readouterr().out.splitlines()]
+    price = {move: greeks.put_price(put_with(LIST), move) for move in (-0.01, 0.01)}
+    falls, rises = (100 * (price[move] - 100) for move in (-0.01, 0.01))
+    beta = greeks.betas(pd.DataFrame({"ABC": 1.5 * nifty + own}), nifty)["ABC"]
+    amounts = (-10_000 * beta, 0, 20_000, falls, -10_000 * beta + 20_000 + falls, -10_000 * beta)
+    assert ["NIFTY", "falls", "1%"] + [f"{amount:,.0f}" for amount in amounts] in rows
+    delta = next(r for r in rows if r[:1] == ["delta"])
+    assert delta[1] == f"{10_000 * beta - 20_000 + (rises - falls) / 2:,.0f}"
+    assert ["ABC", f"{beta:.2f}", f"{10_000 * beta:,.0f}"] in rows
+    assert "8.0%" in next(r for r in rows if r[:2] == ["Today's", "option"])       # the put at NIFTY costs 400, so 2 x 4%

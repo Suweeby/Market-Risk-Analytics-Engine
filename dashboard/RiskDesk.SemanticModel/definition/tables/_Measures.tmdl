@@ -168,12 +168,6 @@ table _Measures
 		displayFolder: 2 Backtest
 		lineageTag: 1475823e-5866-5518-83fe-274af7095733
 
-	/// The background of the traffic light card: a pale green, yellow or red.
-	measure 'Traffic light colour' = SWITCH([Traffic light], "green", "#DDF3E0", "yellow", "#FDEFC8", "red", "#F8D9D9", "#FFFFFF")
-		isHidden
-		displayFolder: 2 Backtest
-		lineageTag: 45b46656-9300-5a2f-8632-d99a6d621700
-
 	/// In lakh, negative = loss. Empty for several tests: adding up different crashes means nothing.
 	measure 'Stress result' = IF(HASONEVALUE(stress_result[test]), SUM(stress_result[pnl]) / 100000)
 		formatString: 0.00
@@ -262,6 +256,12 @@ table _Measures
 		formatString: 0.00
 		displayFolder: 4 Derivatives
 		lineageTag: 7b31c155-3953-557a-9303-3c445cac8ca5
+
+	/// The background of the traffic light card: a pale green, yellow or red.
+	measure 'Traffic light colour' = SWITCH([Traffic light], "green", "#DDF3E0", "yellow", "#FDEFC8", "red", "#F8D9D9", "#FFFFFF")
+		isHidden
+		displayFolder: 2 Backtest
+		lineageTag: 45b46656-9300-5a2f-8632-d99a6d621700
 
 	column empty
 		dataType: string

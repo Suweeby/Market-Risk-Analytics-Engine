@@ -1,12 +1,12 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.12.0/schema.json",
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.16.0/schema.json",
   "name": "methods",
   "position": {
     "x": 40,
     "y": 686,
     "z": 8000,
-    "width": 1240,
     "height": 364,
+    "width": 1240,
     "tabOrder": 8000
   },
   "visual": {
@@ -294,19 +294,6 @@
               "expr": {
                 "Literal": {
                   "Value": "'growToFit'"
-                }
-              }
-            }
-          }
-        }
-      ],
-      "actionButtonSection": [
-        {
-          "properties": {
-            "show": {
-              "expr": {
-                "Literal": {
-                  "Value": "false"
                 }
               }
             }

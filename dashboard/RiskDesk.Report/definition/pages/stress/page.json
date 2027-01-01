@@ -1,0 +1,70 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.1.0/schema.json",
+  "name": "stress",
+  "displayName": "Stress tests",
+  "displayOption": "FitToPage",
+  "height": 1080,
+  "width": 1920,
+  "visualInteractions": [
+    {
+      "source": "tests",
+      "target": "test_shown",
+      "type": "DataFilter"
+    },
+    {
+      "source": "tests",
+      "target": "result",
+      "type": "DataFilter"
+    },
+    {
+      "source": "tests",
+      "target": "without_hedges",
+      "type": "DataFilter"
+    },
+    {
+      "source": "tests",
+      "target": "hedges",
+      "type": "DataFilter"
+    },
+    {
+      "source": "tests",
+      "target": "in_vars",
+      "type": "DataFilter"
+    },
+    {
+      "source": "tests",
+      "target": "by_holding",
+      "type": "DataFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "test_shown",
+      "type": "NoFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "result",
+      "type": "NoFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "without_hedges",
+      "type": "NoFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "hedges",
+      "type": "NoFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "in_vars",
+      "type": "NoFilter"
+    },
+    {
+      "source": "by_holding",
+      "target": "tests",
+      "type": "NoFilter"
+    }
+  ]
+}

@@ -87,6 +87,13 @@ table stress_result
 		lineageTag: bba7e8b8-265d-52ca-9dd0-9b111567819d
 		summarizeBy: none
 
+	/// The name of the test, with a * when the put's value is an estimate.
+	column test_name = stress_result[test] & IF(stress_result[put_estimated], " *", "")
+		dataType: string
+		lineageTag: 4a63369a-2d3d-5c1c-a3ad-34ed8b047013
+		summarizeBy: none
+		sortByColumn: test_no
+
 	partition stress_result = m
 		mode: import
 		source =

@@ -263,6 +263,54 @@ table _Measures
 		displayFolder: 2 Backtest
 		lineageTag: 45b46656-9300-5a2f-8632-d99a6d621700
 
+	/// The test that is chosen on the page, or else the worst real crash. A * means that the put's value is an estimate.
+	measure 'Test shown' =
+			VAR worst_crash = CALCULATE(
+				MAXX(TOPN(1, VALUES(stress_result[test_name]), CALCULATE(SUM(stress_result[pnl])), ASC), stress_result[test_name]),
+				REMOVEFILTERS(stress_result), REMOVEFILTERS(portfolio_position), stress_result[type] = "Real crash"
+			)
+			RETURN SELECTEDVALUE(stress_result[test_name], worst_crash)
+		displayFolder: 3 Stress
+		lineageTag: a8d177c9-fe0e-5899-b25b-21be53334916
+
+	/// In lakh, negative = loss. The result of the test shown.
+	measure 'Result of the test' =
+			VAR shown = [Test shown]
+			RETURN CALCULATE([Stress result], stress_result[test_name] = shown)
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: 1e43bc67-8a4e-58cb-a848-7977aacb026f
+
+	/// In lakh. The same for the shares and the gold alone.
+	measure 'Test without hedges' =
+			VAR shown = [Test shown]
+			RETURN CALCULATE([Stress without hedges], stress_result[test_name] = shown)
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: f2461cc6-1cf6-597c-8316-678f0330507c
+
+	/// In lakh. What the sold future and the put bring in.
+	measure 'Test, hedges only' =
+			VAR shown = [Test shown]
+			RETURN CALCULATE([Stress, hedges only], stress_result[test_name] = shown)
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: 5c1788af-caf0-55cd-9c60-5bf46510747e
+
+	/// How many times the main 95% VaR the loss is. 0 when the test is a gain.
+	measure 'Test in VaRs' =
+			VAR shown = [Test shown]
+			RETURN MAX(0, CALCULATE([Stress in VaRs], stress_result[test_name] = shown))
+		formatString: 0.0"x"
+		displayFolder: 3 Stress
+		lineageTag: 71e25a5c-628a-5206-9a33-9f83b9db762a
+
+	/// Orange for the two hedges, blue for the shares and the gold. Empty for cash, so that it doesn't appear in a chart.
+	measure 'Holding colour' = SWITCH(SELECTEDVALUE(portfolio_position[side]), "Hedges", "#F47230", "Shares and gold", "#257DE0")
+		isHidden
+		displayFolder: 3 Stress
+		lineageTag: e198b588-4dc6-5763-9b1f-deff395e01e4
+
 	column empty
 		dataType: string
 		isHidden

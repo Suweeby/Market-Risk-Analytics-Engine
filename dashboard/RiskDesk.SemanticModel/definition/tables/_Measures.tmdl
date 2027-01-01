@@ -311,6 +311,43 @@ table _Measures
 		displayFolder: 3 Stress
 		lineageTag: e198b588-4dc6-5763-9b1f-deff395e01e4
 
+	/// In rupees. The gain of the shares and the gold alone when NIFTY rises 1%.
+	measure 'Delta without hedges' = CALCULATE([Delta], KEEPFILTERS(portfolio_position[side] = "Shares and gold"))
+		formatString: #,##0
+		displayFolder: 4 Derivatives
+		lineageTag: 10842196-edb3-5ecc-a75d-15ef5911868e
+
+	/// The day that is chosen on the page, or else the newest one.
+	measure 'Day shown' =
+			VAR last_day = CALCULATE(MAX(pnl_attribution[trade_date]), REMOVEFILTERS(dim_date), REMOVEFILTERS(pnl_attribution), REMOVEFILTERS(portfolio_position))
+			RETURN SELECTEDVALUE(dim_date[trade_date], last_day)
+		formatString: dd mmm yyyy
+		displayFolder: 4 Derivatives
+		lineageTag: f541a93f-a485-56b7-abe2-63e0163aebeb
+
+	/// In lakh. The profit or loss of the day shown. Split it by pnl_attribution[why].
+	measure 'Profit in the day shown' =
+			VAR shown = [Day shown]
+			RETURN CALCULATE(SUM(pnl_attribution[pnl]), dim_date[trade_date] = shown) / 100000
+		formatString: 0.00
+		displayFolder: 4 Derivatives
+		lineageTag: 23acfdfa-9fbe-5736-9484-78f1b4723e06
+
+	/// The title of the chart about one day.
+	measure 'Day title' = "Why the portfolio gained or lost on " & FORMAT([Day shown], "d mmm yyyy")
+		isHidden
+		displayFolder: 4 Derivatives
+		lineageTag: 63be98e1-125d-5af1-95bc-3d0e901667a9
+
+	/// 1 for the 8 days with the biggest loss, empty for the others. For the filter of the table.
+	measure 'One of the worst days' =
+			VAR worst = CALCULATETABLE(TOPN(8, VALUES(pnl_attribution[trade_date]), CALCULATE(SUM(pnl_attribution[pnl])), ASC), REMOVEFILTERS(dim_date), REMOVEFILTERS(pnl_attribution), REMOVEFILTERS(portfolio_position))
+			RETURN IF(SELECTEDVALUE(dim_date[trade_date]) IN worst, 1)
+		formatString: 0
+		isHidden
+		displayFolder: 4 Derivatives
+		lineageTag: c73bb889-11fd-5188-a2b0-478641563c92
+
 	column empty
 		dataType: string
 		isHidden

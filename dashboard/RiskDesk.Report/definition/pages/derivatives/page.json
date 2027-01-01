@@ -1,0 +1,115 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.1.0/schema.json",
+  "name": "derivatives",
+  "displayName": "Derivatives",
+  "displayOption": "FitToPage",
+  "height": 1080,
+  "width": 1920,
+  "visualInteractions": [
+    {
+      "source": "worst_days",
+      "target": "why_one_day",
+      "type": "DataFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "delta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "gamma",
+      "type": "NoFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "vega",
+      "type": "NoFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "theta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "usual_move",
+      "type": "NoFilter"
+    },
+    {
+      "source": "worst_days",
+      "target": "ups_and_downs",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "delta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "gamma",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "vega",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "theta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "usual_move",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "ups_and_downs",
+      "type": "NoFilter"
+    },
+    {
+      "source": "why_one_day",
+      "target": "worst_days",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "delta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "gamma",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "vega",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "theta",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "usual_move",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "why_one_day",
+      "type": "NoFilter"
+    },
+    {
+      "source": "ups_and_downs",
+      "target": "worst_days",
+      "type": "NoFilter"
+    }
+  ]
+}

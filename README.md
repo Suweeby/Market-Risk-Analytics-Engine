@@ -5,7 +5,7 @@ built on 5 years of NSE data.
 
 > **Educational project, not investment advice.** The portfolio is simulated.
 
-**Stack:** PostgreSQL 18 · Python 3.11 (pandas, NumPy, SciPy) · Docker · Power BI (planned)
+**Stack:** PostgreSQL 18 · Python 3.11 (pandas, NumPy, SciPy) · Docker · Power BI
 
 ## Status
 - [x] Project setup
@@ -14,7 +14,7 @@ built on 5 years of NSE data.
 - [x] Module 3: Risk engine (VaR, ES, GARCH, component VaR, PCA)
 - [x] Module 4: VaR backtesting (Kupiec, Christoffersen, Basel traffic light)
 - [x] Module 5: Stress testing, Greeks and P&L attribution
-- [ ] Module 6: Power BI dashboard
+- [x] Module 6: Power BI dashboard
 - [ ] Module 7: Risk memo
 
 `python -m src.risk.var` shows one-day VaR and Expected Shortfall three ways: historical, with the bell curve, and filtered
@@ -32,6 +32,38 @@ python -m src.risk.daily_var --load     # work out its VaR, and which holdings c
 python -m src.backtest.report --load    # test that VaR against what happened next
 python -m src.stress.save --load        # stress tests, Greeks, and why each day was a gain or a loss
 ```
+
+Then open the dashboard and click **Home → Refresh**.
+
+## The dashboard
+
+![The risk summary page: VaR and ES as cards, the VaR over time, and each holding's part of it](dashboard/screenshots/risk_summary.png)
+
+Four Power BI pages, one question each. Every page explains its own terms.
+
+| Page | The question it answers |
+|---|---|
+| Risk summary | How much could the portfolio lose on the next trading day, and which holdings cause it? |
+| Backtest | Can the VaR be trusted? Every past day is compared with the VaR of the evening before |
+| Stress tests | What would a crash do to today's portfolio, and how much do the hedges help? |
+| Derivatives | What do the future and the put do on an ordinary day, and why did a day gain or lose? |
+
+| Backtest | Stress tests | Derivatives |
+|---|---|---|
+| [![Backtest page](dashboard/screenshots/backtest.png)](dashboard/screenshots/backtest.png) | [![Stress tests page](dashboard/screenshots/stress.png)](dashboard/screenshots/stress.png) | [![Derivatives page](dashboard/screenshots/derivatives.png)](dashboard/screenshots/derivatives.png) |
+
+To open it yourself, you need Windows, [Power BI Desktop](https://learn.microsoft.com/power-bi/fundamentals/desktop-get-the-desktop) (free) and a filled database:
+
+1. Create the read-only user `riskdesk_reader`. The two commands are at the top of `sql/04_reader_role.sql`.
+2. Open `dashboard/RiskDesk.pbip` and click **Home → Refresh**. Choose **Database** and log in as `riskdesk_reader`.
+
+The report reads the database `riskdesk` on `localhost`. If yours is somewhere else, change it under **File → Options and settings → Data source settings**.
+
+It is saved as text files, so the formulas can be read here on GitHub:
+[`_Measures.tmdl`](dashboard/RiskDesk.SemanticModel/definition/tables/_Measures.tmdl). The data itself is not in the repo, so the pages are empty until you refresh.
+The report loads only the saved results, never the 5.5 million price rows.
+
+With the report open, `python -m scripts.check_dashboard` asks it for its numbers and compares them with SQL (31 comparisons, half a minute).
 
 ## The portfolio
 
@@ -220,7 +252,7 @@ for example `docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/11
 - The database accepts connections from your own computer only (`127.0.0.1`, port 5433).
 - The password lives in `.env`, which is never committed or copied into the Docker image.
 - The Python container runs as a non-root user.
-- `sql/04_reader_role.sql` creates a read-only database user for reporting tools.
+- `sql/04_reader_role.sql` creates a read-only database user. Power BI logs in as that user, so the dashboard can't change anything.
 
 ## Licence
 

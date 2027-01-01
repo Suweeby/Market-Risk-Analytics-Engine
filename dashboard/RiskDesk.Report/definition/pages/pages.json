@@ -3,7 +3,8 @@
   "pageOrder": [
     "risk_summary",
     "backtest",
-    "stress"
+    "stress",
+    "derivatives"
   ],
   "activePageName": "risk_summary"
 }

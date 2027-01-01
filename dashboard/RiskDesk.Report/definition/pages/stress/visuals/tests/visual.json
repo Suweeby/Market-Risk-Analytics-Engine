@@ -220,7 +220,7 @@
             "fontSize": {
               "expr": {
                 "Literal": {
-                  "Value": "13D"
+                  "Value": "12D"
                 }
               }
             },
@@ -265,7 +265,7 @@
             "innerPadding": {
               "expr": {
                 "Literal": {
-                  "Value": "30D"
+                  "Value": "12D"
                 }
               }
             }

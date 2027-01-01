@@ -1,0 +1,252 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.12.0/schema.json",
+  "name": "how_to_read",
+  "position": {
+    "x": 1180,
+    "y": 670,
+    "z": 9000,
+    "width": 700,
+    "height": 380,
+    "tabOrder": 9000
+  },
+  "visual": {
+    "visualType": "textbox",
+    "objects": {
+      "general": [
+        {
+          "properties": {
+            "paragraphs": [
+              {
+                "textRuns": [
+                  {
+                    "value": "How to read this page",
+                    "textStyle": {
+                      "fontSize": "18pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Delta: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "a 1% fall of NIFTY costs about as much as a 1% rise brings. The hedges make it smaller.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Gamma: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "the put grips harder as NIFTY falls, so the delta shrinks.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Vega: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "the put is worth more when the market gets nervous.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Theta: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "the put is like insurance: a little of it runs out every day.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Their own moves: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "what the shares and gold did that NIFTY doesn't explain.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Not explained: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "mostly wrong closing prices of puts that hardly traded.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "visualContainerObjects": {
+      "general": [
+        {
+          "properties": {
+            "altText": {
+              "expr": {
+                "Literal": {
+                  "Value": "'How to read this page, in plain words'"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "background": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "border": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "color": {
+              "solid": {
+                "color": {
+                  "expr": {
+                    "Literal": {
+                      "Value": "'#E6E6E6'"
+                    }
+                  }
+                }
+              }
+            },
+            "radius": {
+              "expr": {
+                "Literal": {
+                  "Value": "8D"
+                }
+              }
+            },
+            "width": {
+              "expr": {
+                "Literal": {
+                  "Value": "1D"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "padding": [
+        {
+          "properties": {
+            "top": {
+              "expr": {
+                "Literal": {
+                  "Value": "14D"
+                }
+              }
+            },
+            "bottom": {
+              "expr": {
+                "Literal": {
+                  "Value": "10D"
+                }
+              }
+            },
+            "left": {
+              "expr": {
+                "Literal": {
+                  "Value": "20D"
+                }
+              }
+            },
+            "right": {
+              "expr": {
+                "Literal": {
+                  "Value": "16D"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "drillFilterOtherVisuals": true
+  }
+}

@@ -2,21 +2,25 @@
 
 Run from the project root:  python -m pytest tests/test_memo.py
 """
+import re
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.memo import hedges
+from src.memo import hedges, write
 from src.memo.hedges import Plan, Results
 from src.risk import var, volatility
 from test_analytics import create_views
 
 NAMES = ["ABC", "GOLDBEES", "NIFTY FUT", "NIFTY PUT"]
 KINDS = pd.Series(["share", "gold", "future", "put"], NAMES)
-TESTS = pd.DataFrame([[-500, 40, 100, 30], [-900, 50, 200, 400], [-400, -10, 80, 20], [-800, -20, 160, 150], [-1600, -40, 320, 600]],
-                     ["2008-10-24 Crisis", "2020-03-23 Covid", "NIFTY falls 5%", "NIFTY falls 10%", "NIFTY falls 20%"], NAMES, dtype=float)
+TESTS = pd.DataFrame([[-500, 40, 100, 30], [-900, 50, 200, 400], [-400, -10, 80, 20], [-800, -20, 160, 150], [-1200, -30, 240, 300], [-1600, -40, 320, 600],
+                      [0, -100, 0, 0]],
+                     ["2008-10-24 Crisis", "2020-03-23 Covid", "NIFTY falls 5%", "NIFTY falls 10%", "NIFTY falls 15%", "NIFTY falls 20%", "Gold falls 10%"],
+                     NAMES, dtype=float)
 
 
 @pytest.fixture
@@ -25,6 +29,7 @@ def results():
     share = np.random.default_rng(1).normal(0, 100, 300)
     days = pd.DataFrame({"ABC": share, "GOLDBEES": 0.0, "NIFTY FUT": -share / 5, "NIFTY PUT": -1.0})
     return Results(date(2026, 1, 1), KINDS, days, TESTS, list(TESTS.index[:2]), pd.Series([80, 2, -16, -3], NAMES, dtype=float),
+                   pd.Series([7000, 1000, -1600, 3000], NAMES, dtype=float),
                    {"future": 10, "put": 20}, 25.0)
 
 
@@ -73,6 +78,12 @@ def test_how_many_futures_cancel_nifty(results):
     """Shares and gold gain 82 when NIFTY rises 1%, and one lot loses 1.6: 51 lots."""
     plan = hedges.cancel_nifty(results)
     assert (plan.future * 10, plan.put) == (pytest.approx(51), 0)
+
+
+def test_how_much_of_a_further_fall_is_won_back(results):
+    """Below the strike, shares and gold lose 8,200 per 100% of NIFTY. The future wins back 1,600, the put 3,000."""
+    assert hedges.covered(results, Plan("Now", 1, 1)) == pytest.approx(4600 / 8200)
+    assert hedges.covered(results, Plan("Twice the put", 1, 2)) == pytest.approx(7600 / 8200)
 
 
 # ---------- the saved tables ----------
@@ -140,3 +151,56 @@ def test_results_of_another_portfolio_are_refused(saved):
     results = hedges.read_results(saved)
     with pytest.raises(SystemExit, match="different portfolios"):
         hedges.check_main_var(hedges.compare(results, [Plan("Now", 1, 1)]), saved)
+
+
+# ---------- the memo ----------
+
+GOOD = {"number_95": "pass", "grouping_95": "pass", "light": "yellow", "covered_now": 0.62, "covered_new": 1.03, "new_10": 34.2, "new_15": 34.8, "new_20": 33.8,
+        "now_20": 80.7, "new_var": 8.8, "future_var": 7.3, "future_20": 47.8, "new_rise": 30.9, "future_rise": 23.2, "deposit_high": 39.5, "cash": 49.7, "crash_put_is_ours": False}
+
+
+@pytest.fixture
+def ready(saved):
+    """The saved tables, with the three the memo needs on top: the drivers, the backtest and the put's volume."""
+    text = re.search(r"CREATE TABLE IF NOT EXISTS backtest_result.*?\n\);", Path("sql/16_backtest.sql").read_text(encoding="utf-8"), re.DOTALL)[0]
+    saved.execute(text)
+    saved.execute("""INSERT INTO backtest_result SELECT 'main', TRUE, max(as_of), max(as_of), 1006, 52, 12, 0.8, 0.5, 'pass', 'pass', 0.8, 0.1, 'pass', 'pass',
+                     0.9, 0.2, 0, TRUE, 6, 'yellow', 1.07 FROM daily_var""")
+    saved.execute("INSERT INTO var_driver SELECT holding, as_of, 1, CASE kind WHEN 'share' THEN 300000 WHEN 'gold' THEN 50000 ELSE -20000 END, 1 "
+                  "FROM portfolio_position WHERE kind <> 'cash'")
+    saved.execute("UPDATE fact_fno_daily SET volume = 26799")
+    saved.execute("UPDATE portfolio_position SET sector = 'Banks' WHERE kind = 'share'")
+    return saved
+
+
+def test_the_memo_is_filled_from_the_saved_tables(ready, monkeypatch):
+    monkeypatch.setattr(write, "check_words", lambda facts: None)       # the made-up portfolio doesn't fit the words
+    facts = write.read_facts(ready)
+    table = hedges.compare(hedges.read_results(ready), hedges.PLANS) / 100_000
+    assert facts["new_10"] == table.loc["Twice the put", "NIFTY -10%"]
+    assert facts["var_95"] == pytest.approx(table.loc["Now", "95% VaR"], abs=1e-4)
+    assert (facts["sector"], facts["sector_part"], facts["top"], facts["volume"]) == ("Banks", 3, "ABC", 26799)
+    assert (facts["put_lots"], facts["new_lots"], facts["strike"]) == (20, 40, 24000)
+    assert (facts["gold"], facts["crash_put_is_ours"]) == (pytest.approx(100 / 100_000), True)
+    text = write.fill(facts)
+    assert "{" not in text and "nan" not in text
+    assert "27 October 2025" in text and "26,799" in text
+
+
+def test_numbers_that_fit_the_words_are_accepted():
+    write.check_words(GOOD)
+
+
+@pytest.mark.parametrize("change", [
+    {"number_95": "too low"}, {"grouping_95": "grouped"}, {"light": "green"}, {"covered_now": 0.97}, {"covered_new": 0.8}, {"new_20": 45}, {"now_20": 40},
+    {"future_var": 9}, {"future_20": 30}, {"future_rise": 31}, {"deposit_high": 60}, {"crash_put_is_ours": True},
+])
+def test_numbers_that_contradict_the_words_are_refused(change):
+    with pytest.raises(SystemExit, match="template.md"):
+        write.check_words(GOOD | change)
+
+
+def test_an_old_backtest_is_refused(ready):
+    ready.execute("UPDATE backtest_result SET last_day = last_day - 1")
+    with pytest.raises(SystemExit, match="backtest"):
+        write.read_facts(ready)

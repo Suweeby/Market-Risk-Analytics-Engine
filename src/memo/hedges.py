@@ -45,6 +45,7 @@ class Results(NamedTuple):
     tests: pd.DataFrame     # the same, one row per stress test
     crashes: list[str]      # the tests that really happened
     delta: pd.Series        # rupees gained when NIFTY rises 1%, per holding
+    exposure: pd.Series     # rupees that move with the market, per holding. Below 0 for the sold future
     lots: dict[str, int]    # lots held now, of the future and the put. Sold futures count as a positive number here
     put_price: float        # what all the puts held now cost, in rupees
 
@@ -62,6 +63,15 @@ def cancel_nifty(results: Results) -> Plan:
     per_lot = -of_kind["future"] / results.lots["future"]
     lots = round((of_kind.get("share", 0) + of_kind.get("gold", 0)) / per_lot)
     return Plan("Cancel NIFTY", lots / results.lots["future"], 0)
+
+
+def covered(results: Results, plan: Plan) -> float:
+    """Return how much of a further fall the hedges win back once NIFTY is below the put's strike (1 = all of it).
+
+    Down there one put gains as much as one sold future: a rupee for every rupee that NIFTY falls.
+    """
+    hedges = (results.exposure.abs() * sizes(plan, results.kind))[results.kind.isin(["future", "put"])].sum()
+    return hedges / (results.delta[results.kind.isin(["share", "gold"])].sum() * 100)
 
 
 def compare(results: Results, plans: list[Plan]) -> pd.DataFrame:
@@ -92,7 +102,7 @@ def read_results(cursor) -> Results:
         return pd.DataFrame(cursor.fetchall(), columns=[column[0] for column in cursor.description])
 
     held = read("""
-        SELECT p.holding, p.kind, p.as_of, p.value::float AS value, abs(p.quantity / f.lot_size)::int AS lots
+        SELECT p.holding, p.kind, p.as_of, p.value::float AS value, p.exposure::float AS exposure, abs(p.quantity / f.lot_size)::int AS lots
         FROM portfolio_position p
         LEFT JOIN fact_fno_daily f ON f.instrument_id = p.instrument_id AND f.trade_date = p.as_of AND p.kind IN ('future', 'put')
         WHERE p.kind <> 'cash'""").set_index("holding")
@@ -113,6 +123,7 @@ def read_results(cursor) -> Results:
                    tests.pivot(index="test", columns="holding", values="pnl")[held.index],
                    list(tests.test[tests.crash_day.notna()].unique()),
                    read("SELECT holding, delta::float AS delta FROM greek_exposure").set_index("holding").delta[held.index],
+                   held.exposure,
                    {"future": int(lots["future"]), "put": int(lots["put"])}, float(value["put"]))
 
 

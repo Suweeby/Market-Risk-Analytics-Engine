@@ -1,0 +1,252 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.12.0/schema.json",
+  "name": "how_to_read",
+  "position": {
+    "x": 1300,
+    "y": 686,
+    "z": 9000,
+    "width": 580,
+    "height": 364,
+    "tabOrder": 9000
+  },
+  "visual": {
+    "visualType": "textbox",
+    "objects": {
+      "general": [
+        {
+          "properties": {
+            "paragraphs": [
+              {
+                "textRuns": [
+                  {
+                    "value": "How to read this page",
+                    "textStyle": {
+                      "fontSize": "18pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Right number? ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "A right VaR 95% is passed on about 5 days in 100. Far more: it is too low. Far fewer: too high.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "In a row? ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "Bad days in groups mean the VaR reacts too slowly.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Odd years: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "years whose count luck can't explain.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Traffic light: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "the bank regulators' rule. 0 to 4 is green, 5 to 9 yellow, 10 or more red.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "ES check: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "real losses on the worst days, divided by the ES. Near 1 is right.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              },
+              {
+                "textRuns": [
+                  {
+                    "value": "Careful: ",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919",
+                      "fontWeight": "bold"
+                    }
+                  },
+                  {
+                    "value": "the main method was chosen on these same days. Only new days can really test it.",
+                    "textStyle": {
+                      "fontSize": "14pt",
+                      "color": "#191919"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "visualContainerObjects": {
+      "general": [
+        {
+          "properties": {
+            "altText": {
+              "expr": {
+                "Literal": {
+                  "Value": "'How to read this page, in plain words'"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "background": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "border": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "color": {
+              "solid": {
+                "color": {
+                  "expr": {
+                    "Literal": {
+                      "Value": "'#E6E6E6'"
+                    }
+                  }
+                }
+              }
+            },
+            "radius": {
+              "expr": {
+                "Literal": {
+                  "Value": "8D"
+                }
+              }
+            },
+            "width": {
+              "expr": {
+                "Literal": {
+                  "Value": "1D"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "padding": [
+        {
+          "properties": {
+            "top": {
+              "expr": {
+                "Literal": {
+                  "Value": "14D"
+                }
+              }
+            },
+            "bottom": {
+              "expr": {
+                "Literal": {
+                  "Value": "10D"
+                }
+              }
+            },
+            "left": {
+              "expr": {
+                "Literal": {
+                  "Value": "20D"
+                }
+              }
+            },
+            "right": {
+              "expr": {
+                "Literal": {
+                  "Value": "16D"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "drillFilterOtherVisuals": true
+  }
+}

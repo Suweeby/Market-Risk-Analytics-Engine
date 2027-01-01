@@ -200,6 +200,12 @@ table backtest_result
 
 		annotation SummarizationSetBy = User
 
+	/// Did this method pass every test? One failed test is enough to say "Failed".
+	column verdict = IF(backtest_result[passed_all], "Passed", "Failed")
+		dataType: string
+		lineageTag: dca5997c-9cab-59c8-ab69-7cab29cebe46
+		summarizeBy: none
+
 	partition backtest_result = m
 		mode: import
 		source =

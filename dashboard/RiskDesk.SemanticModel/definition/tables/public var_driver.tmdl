@@ -1,0 +1,68 @@
+table 'public var_driver'
+	lineageTag: 326c0de2-6c4f-4cbe-932b-8f5e870f24f7
+
+	column holding
+		dataType: string
+		lineageTag: 3b881938-e9fd-4380-aac6-f919b4411977
+		summarizeBy: none
+		sourceColumn: holding
+
+		annotation SummarizationSetBy = Automatic
+
+	column as_of
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: c5c6a636-919e-488a-95ab-fbe5e4395b84
+		summarizeBy: none
+		sourceColumn: as_of
+
+		variation Variation
+			isDefault
+			relationship: 62d2e30b-453d-4001-8d85-06d8673a84f3
+			defaultHierarchy: LocalDateTable_5e168370-c387-4fe6-bd4f-58feb2c9544b.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column own_var_95
+		dataType: double
+		lineageTag: 15e244a8-b98c-4514-8304-55bf2088d28e
+		summarizeBy: sum
+		sourceColumn: own_var_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column part_var_95
+		dataType: double
+		lineageTag: 62bbc46b-fc9d-4d6b-9a63-bda803fa17d8
+		summarizeBy: sum
+		sourceColumn: part_var_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column part_es_975
+		dataType: double
+		lineageTag: 7acaf2a0-094d-43e2-ab31-00fc2517d201
+		summarizeBy: sum
+		sourceColumn: part_es_975
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition 'public var_driver' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_var_driver = Source{[Schema="public",Item="var_driver"]}[Data]
+				in
+				    public_var_driver
+
+	annotation PBI_ResultType = Table
+

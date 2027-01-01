@@ -1,0 +1,109 @@
+table 'public dim_date'
+	lineageTag: f23df639-1d4a-4a97-8828-675dc3ebe667
+
+	column trade_date
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: ce710cd7-dffc-4df7-907b-4586ff901bc1
+		summarizeBy: none
+		sourceColumn: trade_date
+
+		variation Variation
+			isDefault
+			relationship: 298b3fdb-7da0-413c-8f5d-4a62b24d4cf7
+			defaultHierarchy: LocalDateTable_44e47e75-5b24-4ae7-97dd-3eaf4cbd3f95.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column year
+		dataType: int64
+		formatString: 0
+		lineageTag: 4fa36642-ab4c-455a-9ba6-3007236be67c
+		summarizeBy: sum
+		sourceColumn: year
+
+		annotation SummarizationSetBy = Automatic
+
+	column quarter
+		dataType: int64
+		formatString: 0
+		lineageTag: a855a7ae-255f-4099-a4ce-7bf98172ac8d
+		summarizeBy: sum
+		sourceColumn: quarter
+
+		annotation SummarizationSetBy = Automatic
+
+	column month
+		dataType: int64
+		formatString: 0
+		lineageTag: 73df7a36-9b12-4908-a7cf-cc4a6c3735db
+		summarizeBy: sum
+		sourceColumn: month
+
+		annotation SummarizationSetBy = Automatic
+
+	column month_name
+		dataType: string
+		lineageTag: d399afed-e8cc-4d67-b5ca-07fc334f81f8
+		summarizeBy: none
+		sourceColumn: month_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column week_of_year
+		dataType: int64
+		formatString: 0
+		lineageTag: 8abee8d3-3569-4ceb-8ab5-fce53fd00747
+		summarizeBy: sum
+		sourceColumn: week_of_year
+
+		annotation SummarizationSetBy = Automatic
+
+	column day_of_week
+		dataType: int64
+		formatString: 0
+		lineageTag: f3f048b0-fe0d-43d4-a393-a5981563567d
+		summarizeBy: sum
+		sourceColumn: day_of_week
+
+		annotation SummarizationSetBy = Automatic
+
+	column day_name
+		dataType: string
+		lineageTag: 2a321917-c04d-4bc4-9af4-6f02f1b900a7
+		summarizeBy: none
+		sourceColumn: day_name
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_weekend
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: ff0d3294-ad4f-4adc-b624-505fd191afa8
+		summarizeBy: none
+		sourceColumn: is_weekend
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_trading_day
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 2a710c59-b3b0-4064-a2f2-3a50781aa276
+		summarizeBy: none
+		sourceColumn: is_trading_day
+
+		annotation SummarizationSetBy = Automatic
+
+	partition 'public dim_date' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_dim_date = Source{[Schema="public",Item="dim_date"]}[Data]
+				in
+				    public_dim_date
+
+	annotation PBI_ResultType = Table
+

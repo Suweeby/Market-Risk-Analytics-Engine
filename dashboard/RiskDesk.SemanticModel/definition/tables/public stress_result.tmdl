@@ -1,0 +1,98 @@
+table 'public stress_result'
+	lineageTag: 14e7a699-19ee-4112-b562-3a7e1b1a2dbb
+
+	column test
+		dataType: string
+		lineageTag: 604eabfa-972f-464c-812d-41504d31a6d1
+		summarizeBy: none
+		sourceColumn: test
+
+		annotation SummarizationSetBy = Automatic
+
+	column test_no
+		dataType: int64
+		formatString: 0
+		lineageTag: 4a3f77a2-4faa-48dc-a275-9259950048e6
+		summarizeBy: sum
+		sourceColumn: test_no
+
+		annotation SummarizationSetBy = Automatic
+
+	column crash_day
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 69e72988-1efc-4e8d-948a-90caa20f2856
+		summarizeBy: none
+		sourceColumn: crash_day
+
+		variation Variation
+			isDefault
+			relationship: a9291d95-adcb-4230-9ec7-dbcb19c4e296
+			defaultHierarchy: LocalDateTable_48a98f4e-5c44-45a8-a5ed-883680fec3d9.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column as_of
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: f0372b3f-37c1-47a2-9323-48f2fe682560
+		summarizeBy: none
+		sourceColumn: as_of
+
+		variation Variation
+			isDefault
+			relationship: a88d5ed5-5214-440c-9f0e-b2241b5e43d4
+			defaultHierarchy: LocalDateTable_f796cc40-1c07-44ef-9177-c8ff03791be1.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column nifty_move
+		dataType: double
+		lineageTag: 66402d9a-616f-40b1-82de-318d5bcbf516
+		summarizeBy: sum
+		sourceColumn: nifty_move
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column put_estimated
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 3d83e0a1-7f3b-49fa-bc04-75bf2a15e99e
+		summarizeBy: none
+		sourceColumn: put_estimated
+
+		annotation SummarizationSetBy = Automatic
+
+	column holding
+		dataType: string
+		lineageTag: ffe6ed02-132b-4fe1-a9e4-aef3ca1eeaa8
+		summarizeBy: none
+		sourceColumn: holding
+
+		annotation SummarizationSetBy = Automatic
+
+	column pnl
+		dataType: double
+		lineageTag: 4d3525c8-c1c0-4d3d-b493-529dce19bf9a
+		summarizeBy: sum
+		sourceColumn: pnl
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition 'public stress_result' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_stress_result = Source{[Schema="public",Item="stress_result"]}[Data]
+				in
+				    public_stress_result
+

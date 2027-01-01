@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "RiskDesk"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "e6c59512-0886-4b80-a8df-8f9225f4f386"
+  }
+}

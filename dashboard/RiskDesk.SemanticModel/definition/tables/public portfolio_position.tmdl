@@ -1,0 +1,102 @@
+table 'public portfolio_position'
+	lineageTag: 7d653e8c-10f3-4213-b2c1-437ade31d944
+
+	column holding
+		dataType: string
+		lineageTag: 56f74d9b-04c0-4d46-88e6-55fb2d8ad9bc
+		summarizeBy: none
+		sourceColumn: holding
+
+		annotation SummarizationSetBy = Automatic
+
+	column kind
+		dataType: string
+		lineageTag: 1d6ae1aa-e934-414b-a280-75879bb26c80
+		summarizeBy: none
+		sourceColumn: kind
+
+		annotation SummarizationSetBy = Automatic
+
+	column sector
+		dataType: string
+		lineageTag: b45994f4-1133-4af3-a8fd-2ce6668eafd7
+		summarizeBy: none
+		sourceColumn: sector
+
+		annotation SummarizationSetBy = Automatic
+
+	column as_of
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 809afc67-4c2c-49a6-ae75-7af667680f48
+		summarizeBy: none
+		sourceColumn: as_of
+
+		variation Variation
+			isDefault
+			relationship: a66760ee-f663-42f0-b46f-cef77c1406f6
+			defaultHierarchy: LocalDateTable_1bc7ac0b-7fed-4125-91fb-f596ba057abf.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column instrument_id
+		dataType: int64
+		formatString: 0
+		lineageTag: 3fc4323d-a3a6-408d-b813-61487e85088e
+		summarizeBy: sum
+		sourceColumn: instrument_id
+
+		annotation SummarizationSetBy = Automatic
+
+	column quantity
+		dataType: int64
+		formatString: 0
+		lineageTag: f7f970e4-421f-4c48-90bf-91f791230d5c
+		summarizeBy: sum
+		sourceColumn: quantity
+
+		annotation SummarizationSetBy = Automatic
+
+	column price
+		dataType: double
+		lineageTag: 2335c982-9a3f-4024-86be-4afd0e8829f6
+		summarizeBy: sum
+		sourceColumn: price
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column value
+		dataType: double
+		lineageTag: c887796e-2d87-48f0-9f6b-06727aa4df75
+		summarizeBy: sum
+		sourceColumn: value
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column exposure
+		dataType: double
+		lineageTag: 44246013-40ca-45cd-9e02-91af89ce62e9
+		summarizeBy: sum
+		sourceColumn: exposure
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition 'public portfolio_position' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_portfolio_position = Source{[Schema="public",Item="portfolio_position"]}[Data]
+				in
+				    public_portfolio_position
+
+	annotation PBI_ResultType = Table
+

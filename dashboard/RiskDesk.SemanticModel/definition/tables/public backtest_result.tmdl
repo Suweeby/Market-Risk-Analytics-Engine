@@ -1,0 +1,227 @@
+table 'public backtest_result'
+	lineageTag: e1bd7802-cd3f-444a-b0ae-4e927b09f1d2
+
+	column method
+		dataType: string
+		lineageTag: a0006e6c-7904-4dbd-a3ef-569838268152
+		summarizeBy: none
+		sourceColumn: method
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_main
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 1c2b10b3-bf7f-4503-86a2-2695a9c785ba
+		summarizeBy: none
+		sourceColumn: is_main
+
+		annotation SummarizationSetBy = Automatic
+
+	column first_day
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 113ed80c-3b5c-4f96-ac16-a67eeb2ea211
+		summarizeBy: none
+		sourceColumn: first_day
+
+		variation Variation
+			isDefault
+			relationship: 2c84910e-ccf9-4c11-a72f-c349d36345b2
+			defaultHierarchy: LocalDateTable_c14368f8-563e-49db-9309-b6551f420b90.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column last_day
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 2c81bde9-60a8-463b-980b-5800a22552d2
+		summarizeBy: none
+		sourceColumn: last_day
+
+		variation Variation
+			isDefault
+			relationship: 63f00cb1-aab9-4e4d-95fc-d52af34af390
+			defaultHierarchy: LocalDateTable_4888ceb2-aa7b-420e-9e8c-77c18c7a9f1b.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column days
+		dataType: int64
+		formatString: 0
+		lineageTag: ad24e585-e910-459a-b9be-e2a56a5e1c2a
+		summarizeBy: sum
+		sourceColumn: days
+
+		annotation SummarizationSetBy = Automatic
+
+	column exceptions_95
+		dataType: int64
+		formatString: 0
+		lineageTag: ed34c332-40dd-41ae-9870-798000c21c0b
+		summarizeBy: sum
+		sourceColumn: exceptions_95
+
+		annotation SummarizationSetBy = Automatic
+
+	column exceptions_99
+		dataType: int64
+		formatString: 0
+		lineageTag: 1787c49a-534e-471b-aaaa-d41777ee4133
+		summarizeBy: sum
+		sourceColumn: exceptions_99
+
+		annotation SummarizationSetBy = Automatic
+
+	column kupiec_p_95
+		dataType: double
+		lineageTag: 207bd442-7216-44dd-971f-f3c8d3dd8d9c
+		summarizeBy: sum
+		sourceColumn: kupiec_p_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column kupiec_p_99
+		dataType: double
+		lineageTag: a3d1e4b8-b515-4ed6-ba38-71a3ee9395e3
+		summarizeBy: sum
+		sourceColumn: kupiec_p_99
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column number_95
+		dataType: string
+		lineageTag: a386c538-59f2-49db-8281-274cf6853304
+		summarizeBy: none
+		sourceColumn: number_95
+
+		annotation SummarizationSetBy = Automatic
+
+	column number_99
+		dataType: string
+		lineageTag: cacbb0ce-77f8-41f0-8419-8c4ac3e1cd1e
+		summarizeBy: none
+		sourceColumn: number_99
+
+		annotation SummarizationSetBy = Automatic
+
+	column christoffersen_p_95
+		dataType: double
+		lineageTag: 22d32915-1ad2-45ba-81cf-3a27d6ac3269
+		summarizeBy: sum
+		sourceColumn: christoffersen_p_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column christoffersen_p_99
+		dataType: double
+		lineageTag: 28b6d1b3-69e0-4b8d-87a1-284f909cfb06
+		summarizeBy: sum
+		sourceColumn: christoffersen_p_99
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column grouping_95
+		dataType: string
+		lineageTag: 00b156f2-7482-493e-bfe0-b991681b9121
+		summarizeBy: none
+		sourceColumn: grouping_95
+
+		annotation SummarizationSetBy = Automatic
+
+	column grouping_99
+		dataType: string
+		lineageTag: 6ac8ad1f-8381-47ac-9367-e3d6f60e4160
+		summarizeBy: none
+		sourceColumn: grouping_99
+
+		annotation SummarizationSetBy = Automatic
+
+	column both_p_95
+		dataType: double
+		lineageTag: 46c38063-d7d6-40fd-9887-d3cbe473b9b4
+		summarizeBy: sum
+		sourceColumn: both_p_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column both_p_99
+		dataType: double
+		lineageTag: a4cd0649-6887-4c4e-a586-765901435543
+		summarizeBy: sum
+		sourceColumn: both_p_99
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column odd_years
+		dataType: int64
+		formatString: 0
+		lineageTag: 5167f728-dc0a-4c75-a391-90865fda2f30
+		summarizeBy: sum
+		sourceColumn: odd_years
+
+		annotation SummarizationSetBy = Automatic
+
+	column passed_all
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: d3c016c6-3ffc-48e7-8a87-0948dc21381d
+		summarizeBy: none
+		sourceColumn: passed_all
+
+		annotation SummarizationSetBy = Automatic
+
+	column light_exceptions
+		dataType: int64
+		formatString: 0
+		lineageTag: 83d7727a-1fb4-4960-a9f6-4670e3e258f6
+		summarizeBy: sum
+		sourceColumn: light_exceptions
+
+		annotation SummarizationSetBy = Automatic
+
+	column light
+		dataType: string
+		lineageTag: 3f4cd880-021d-48a5-b25f-f78a1730d236
+		summarizeBy: none
+		sourceColumn: light
+
+		annotation SummarizationSetBy = Automatic
+
+	column es_ratio
+		dataType: double
+		lineageTag: 73541e23-4485-4e90-a4c9-979b4ea7ee33
+		summarizeBy: sum
+		sourceColumn: es_ratio
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition 'public backtest_result' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_backtest_result = Source{[Schema="public",Item="backtest_result"]}[Data]
+				in
+				    public_backtest_result
+
+	annotation PBI_ResultType = Table
+

@@ -1,0 +1,119 @@
+table 'public v_backtest'
+	lineageTag: eed6d2f0-edd2-4e8d-8702-08c2181b268c
+
+	column trade_date
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: db1ec45c-dbc6-4a79-abda-b28fa1b0f56a
+		summarizeBy: none
+		sourceColumn: trade_date
+
+		variation Variation
+			isDefault
+			relationship: 90422e69-d665-41d5-95f4-5d6185c87e72
+			defaultHierarchy: LocalDateTable_cea5052f-3017-494a-a0d6-bdbe0d0ec64b.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column as_of
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 10834fed-386b-4d8e-b3f9-e56b40698dcd
+		summarizeBy: none
+		sourceColumn: as_of
+
+		variation Variation
+			isDefault
+			relationship: ff3bc75c-ec34-42f7-be47-5cf6b15f0e94
+			defaultHierarchy: LocalDateTable_bce9a7f4-1793-4124-b6f6-09920e6e38e3.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column method
+		dataType: string
+		lineageTag: dc4643c4-9a00-43cb-ba81-e1d7dc483763
+		summarizeBy: none
+		sourceColumn: method
+
+		annotation SummarizationSetBy = Automatic
+
+	column is_main
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: 1e40e7d2-e85a-4620-a134-a6efdd499880
+		summarizeBy: none
+		sourceColumn: is_main
+
+		annotation SummarizationSetBy = Automatic
+
+	column pnl
+		dataType: double
+		lineageTag: 80768759-17ff-4083-a159-15914d06766a
+		summarizeBy: sum
+		sourceColumn: pnl
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column var_95
+		dataType: double
+		lineageTag: 6e37ca21-d985-4192-8ed3-56b9404dd758
+		summarizeBy: sum
+		sourceColumn: var_95
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column var_99
+		dataType: double
+		lineageTag: 0341ada0-c34d-4b2b-8c83-fa80473be913
+		summarizeBy: sum
+		sourceColumn: var_99
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column es_975
+		dataType: double
+		lineageTag: 2ced7852-bf52-4ed5-9bb7-d6ede2f12f0d
+		summarizeBy: sum
+		sourceColumn: es_975
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	column past_var_95
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: ae50c2be-3554-4231-92c2-9a9be8cffc7c
+		summarizeBy: none
+		sourceColumn: past_var_95
+
+		annotation SummarizationSetBy = Automatic
+
+	column past_var_99
+		dataType: boolean
+		formatString: """TRUE"";""TRUE"";""FALSE"""
+		lineageTag: a5479468-5954-400e-832a-0c9895ee0803
+		summarizeBy: none
+		sourceColumn: past_var_99
+
+		annotation SummarizationSetBy = Automatic
+
+	partition 'public v_backtest' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_v_backtest = Source{[Schema="public",Item="v_backtest"]}[Data]
+				in
+				    public_v_backtest
+

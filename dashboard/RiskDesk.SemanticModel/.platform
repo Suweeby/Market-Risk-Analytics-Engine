@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "RiskDesk"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "ebd0bbec-00f6-432a-a050-a0e3180d6dd8"
+  }
+}

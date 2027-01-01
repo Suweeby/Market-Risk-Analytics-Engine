@@ -1,0 +1,56 @@
+table 'public pnl_attribution'
+	lineageTag: 9c94e14e-df78-4451-a50e-a29949f7db25
+
+	column trade_date
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 2ab8af62-8006-44d3-975c-b12be3d47bc2
+		summarizeBy: none
+		sourceColumn: trade_date
+
+		variation Variation
+			isDefault
+			relationship: ac563ea7-29b7-4b45-b33d-732a948aa3db
+			defaultHierarchy: LocalDateTable_e9d8a301-3460-457e-a2ce-8a7222931f2b.'Date Hierarchy'
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column holding
+		dataType: string
+		lineageTag: 2a6cfead-8cab-42d3-8060-d94114b40b7b
+		summarizeBy: none
+		sourceColumn: holding
+
+		annotation SummarizationSetBy = Automatic
+
+	column cause
+		dataType: string
+		lineageTag: bc6a34aa-e6bc-4e93-a5a5-cd0a8356ccca
+		summarizeBy: none
+		sourceColumn: cause
+
+		annotation SummarizationSetBy = Automatic
+
+	column pnl
+		dataType: double
+		lineageTag: ca93f4a1-4275-41a1-a43b-28eb080f686c
+		summarizeBy: sum
+		sourceColumn: pnl
+
+		annotation SummarizationSetBy = Automatic
+
+		annotation PBI_FormatHint = {"isGeneralNumber":true}
+
+	partition 'public pnl_attribution' = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database("localhost", "riskdesk"),
+				    public_pnl_attribution = Source{[Schema="public",Item="pnl_attribution"]}[Data]
+				in
+				    public_pnl_attribution
+
+	annotation PBI_ResultType = Table
+

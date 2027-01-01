@@ -23,8 +23,8 @@
         },
         {
           "location": {
-            "x": 0,
-            "y": 380
+            "x": 296.72003050799248,
+            "y": 1298.1525472322787
           },
           "nodeIndex": "daily_var",
           "nodeLineageTag": "85bfd7a0-6fb3-443e-a216-fe48092f914f",
@@ -49,8 +49,8 @@
         },
         {
           "location": {
-            "x": 1200,
-            "y": 380
+            "x": 1393.7393364440916,
+            "y": 0
           },
           "nodeIndex": "greek_exposure",
           "nodeLineageTag": "c4760e33-1f37-47bb-a74a-479ced319115",
@@ -62,8 +62,8 @@
         },
         {
           "location": {
-            "x": 480,
-            "y": 380
+            "x": 1395.2513480289851,
+            "y": 985.71378750336726
           },
           "nodeIndex": "pnl_attribution",
           "nodeLineageTag": "9c94e14e-df78-4451-a50e-a29949f7db25",
@@ -88,8 +88,8 @@
         },
         {
           "location": {
-            "x": 720,
-            "y": 380
+            "x": 1390.2935663180644,
+            "y": 644.99978203272326
           },
           "nodeIndex": "stress_result",
           "nodeLineageTag": "14e7a699-19ee-4112-b562-3a7e1b1a2dbb",
@@ -101,8 +101,8 @@
         },
         {
           "location": {
-            "x": 240,
-            "y": 380
+            "x": 5.5984911416602188,
+            "y": 1334.1817829267961
           },
           "nodeIndex": "v_backtest",
           "nodeLineageTag": "eed6d2f0-edd2-4e8d-8702-08c2181b268c",
@@ -114,8 +114,8 @@
         },
         {
           "location": {
-            "x": 960,
-            "y": 380
+            "x": 1403.1508960043018,
+            "y": 326.55466580852641
           },
           "nodeIndex": "var_driver",
           "nodeLineageTag": "326c0de2-6c4f-4cbe-932b-8f5e870f24f7",
@@ -127,8 +127,8 @@
         },
         {
           "location": {
-            "x": 1080,
-            "y": 0
+            "x": 2168.3831040844116,
+            "y": 194.88813601356446
           },
           "nodeIndex": "_Measures",
           "nodeLineageTag": "2ef3fadd-b8f9-5102-b3ca-0f118d5ad00d",
@@ -140,7 +140,7 @@
         }
       ],
       "name": "All tables",
-      "zoomValue": 100,
+      "zoomValue": 35.723911128792082,
       "pinKeyFieldsToTop": false,
       "showExtraHeaderInfo": false,
       "hideKeyFieldsWhenCollapsed": false,

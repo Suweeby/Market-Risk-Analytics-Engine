@@ -1,0 +1,89 @@
+{
+  "name": "RiskDesk",
+  "dataColors": [
+    "#257DE0",
+    "#F47230",
+    "#00B894",
+    "#F2A600",
+    "#EE7FAC",
+    "#008A17",
+    "#6A4CE2",
+    "#EC4647"
+  ],
+  "good": "#0AAC23",
+  "neutral": "#FBB315",
+  "bad": "#DC3C3D",
+  "foreground": "#191919",
+  "foregroundNeutralSecondary": "#666666",
+  "background": "#FFFFFF",
+  "visualStyles": {
+    "*": {
+      "*": {
+        "title": [
+          {
+            "show": true,
+            "titleWrap": true,
+            "fontSize": 18,
+            "fontFamily": "'Segoe UI Semibold', wf_segoe-ui_semibold, helvetica, arial, sans-serif",
+            "fontColor": {
+              "solid": {
+                "color": "#191919"
+              }
+            }
+          }
+        ],
+        "subTitle": [
+          {
+            "show": true,
+            "titleWrap": true,
+            "fontSize": 13,
+            "fontColor": {
+              "solid": {
+                "color": "#666666"
+              }
+            }
+          }
+        ],
+        "categoryAxis": [
+          {
+            "fontSize": 14,
+            "labelColor": {
+              "solid": {
+                "color": "#666666"
+              }
+            }
+          }
+        ],
+        "valueAxis": [
+          {
+            "fontSize": 14,
+            "labelColor": {
+              "solid": {
+                "color": "#666666"
+              }
+            },
+            "gridlineColor": {
+              "solid": {
+                "color": "#E7E7E7"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "page": {
+      "*": {
+        "background": [
+          {
+            "color": {
+              "solid": {
+                "color": "#F9F9F9"
+              }
+            },
+            "transparency": 0
+          }
+        ]
+      }
+    }
+  }
+}

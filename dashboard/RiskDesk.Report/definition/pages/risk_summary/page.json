@@ -1,0 +1,80 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.1.0/schema.json",
+  "name": "risk_summary",
+  "displayName": "Risk summary",
+  "displayOption": "FitToPage",
+  "height": 1080,
+  "width": 1920,
+  "visualInteractions": [
+    {
+      "source": "var_over_time",
+      "target": "var_95",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "var_99",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "es_975",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "var_95_share",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "portfolio_value",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "prices_as_of",
+      "type": "NoFilter"
+    },
+    {
+      "source": "var_over_time",
+      "target": "part_of_var",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "var_95",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "var_99",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "es_975",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "var_95_share",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "portfolio_value",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "prices_as_of",
+      "type": "NoFilter"
+    },
+    {
+      "source": "part_of_var",
+      "target": "var_over_time",
+      "type": "NoFilter"
+    }
+  ]
+}

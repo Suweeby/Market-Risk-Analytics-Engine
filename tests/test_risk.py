@@ -680,18 +680,30 @@ def full_year(cursor):
     return cursor
 
 
-def save_var(cursor) -> int:
-    pnl = history.daily_table(history.read_history(cursor), "holding").sum(axis=1)
-    return daily_var.replace_table(cursor, daily_var.var_by_day(pnl))
+def save_var(cursor) -> tuple[int, int]:
+    by_holding = history.daily_table(history.read_history(cursor), "holding")
+    return (daily_var.replace_table(cursor, daily_var.var_by_day(by_holding.sum(axis=1))),
+            daily_var.replace_drivers(cursor, by_holding.index[-1], drivers.component_table(by_holding)))
 
 
 def test_a_good_year_has_no_failures_and_saving_twice_changes_nothing(full_year):
     found = risk_verdicts(full_year)
     assert {number for number, (_, result) in found.items() if result == "FAIL"} == set()
-    assert 0 < found[12][0] < 259                                       # both kinds of put were replayed, so both were checked
-    assert save_var(full_year) == 9 * 8                                 # 259 daily moves, so days 251 to 259
+    assert 0 < found[13][0] < 259                                       # both kinds of put were replayed, so both were checked
+    assert save_var(full_year) == (9 * 8, 4)                            # 259 daily moves, so days 251 to 259. Cash has no part.
     full_year.execute("SELECT DISTINCT method FROM daily_var WHERE is_main")
     assert full_year.fetchall() == [("EWMA, filtered",)]
+
+
+def test_the_saved_parts_add_up_to_the_saved_var(full_year):
+    full_year.execute(f"SELECT var_95, es_975 FROM daily_var WHERE is_main AND as_of = '{LAST_DAY}'")
+    main = full_year.fetchone()
+    full_year.execute("SELECT sum(part_var_95), sum(part_es_975), min(as_of)::text, max(as_of)::text FROM var_driver")
+    *parts, first, last = full_year.fetchone()
+    assert [float(part) for part in parts] == pytest.approx([float(number) for number in main], abs=0.03)      # each part is rounded
+    assert first == last == LAST_DAY
+    full_year.execute("SELECT kind FROM var_driver JOIN portfolio_position USING (holding) WHERE part_var_95 < 0")
+    assert ("future",) in full_year.fetchall()                          # the sold future takes risk away
 
 
 @pytest.mark.parametrize("check, damage", [
@@ -706,6 +718,12 @@ def test_a_good_year_has_no_failures_and_saving_twice_changes_nothing(full_year)
     (10, f"DELETE FROM daily_var WHERE as_of = '{LAST_DAY}'"),
     (11, "UPDATE daily_var SET es_975 = es_975 * 1.01 WHERE is_main"),
     (11, "UPDATE portfolio_position SET exposure = exposure * 2 WHERE kind = 'share'"),     # a new portfolio, the old VaR
+    (12, "UPDATE var_driver SET part_var_95 = part_var_95 + 2 WHERE holding = 'ABC'"),
+    (12, "UPDATE var_driver SET part_es_975 = part_es_975 * 1.01"),
+    (12, "UPDATE var_driver SET own_var_95 = own_var_95 * 1.01 WHERE holding = 'GOLDBEES'"),
+    (12, "UPDATE var_driver SET as_of = '2024-12-26'"),
+    (12, "DELETE FROM var_driver WHERE holding = 'ABC'"),
+    (12, f"INSERT INTO var_driver VALUES ('SOLD', '{LAST_DAY}', 1, 1, 1)"),                 # no longer in the portfolio
 ])
 def test_each_kind_of_bad_risk_data_is_caught(full_year, check, damage):
     full_year.execute(damage)
@@ -728,6 +746,6 @@ def test_each_kind_of_wrong_risk_view_is_caught(full_year, check, mistake):
 
 
 def test_a_short_download_has_no_var_to_check(full_year):
-    full_year.execute("DELETE FROM daily_var; UPDATE dim_date SET is_trading_day = FALSE WHERE trade_date < '2024-06-03'")
+    full_year.execute("DELETE FROM daily_var; DELETE FROM var_driver; UPDATE dim_date SET is_trading_day = FALSE WHERE trade_date < '2024-06-03'")
     found = risk_verdicts(full_year)
-    assert found[10][1] == found[11][1] == "PASS"
+    assert found[10][1] == found[11][1] == found[12][1] == "PASS"

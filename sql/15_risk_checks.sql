@@ -119,9 +119,10 @@ size AS (
     SELECT s.day_no + 1, 0.94 * s.variance + 0.06 * n.pnl * n.pnl FROM size s JOIN numbered n USING (day_no)
 ),
 rescaled AS (
-    SELECT n.pnl * sqrt((SELECT variance FROM size ORDER BY day_no DESC LIMIT 1) / s.variance) AS pnl,
-           row_number() OVER (ORDER BY n.pnl / sqrt(s.variance))                               AS worst_no
-    FROM numbered n JOIN size s USING (day_no)
+    SELECT n.trade_date, x.scale, n.pnl * x.scale AS pnl,
+           row_number() OVER (ORDER BY n.pnl * x.scale) AS worst_no
+    FROM numbered n JOIN size s USING (day_no),
+    LATERAL (SELECT sqrt((SELECT variance FROM size ORDER BY day_no DESC LIMIT 1) / s.variance) AS scale) x
 ),
 again AS (
     SELECT -percentile_cont(0.05) WITHIN GROUP (ORDER BY pnl)                        AS var_95,
@@ -129,6 +130,15 @@ again AS (
            -avg(pnl) FILTER (WHERE worst_no <= (SELECT count(*) * 25 / 1000 FROM numbered)) AS es_975,
            count(*) > 250                                                            AS enough      -- fewer days have no VaR
     FROM rescaled
+),
+-- Its parts once more. The slope of a holding against the total is the share of the total's moves that it causes.
+parts_again AS (
+    SELECT p.holding,
+           -percentile_cont(0.05) WITHIN GROUP (ORDER BY p.pnl * r.scale)                                     AS own_var_95,
+           regr_slope(p.pnl * r.scale, r.pnl) * (SELECT var_95 FROM again)                                    AS part_var_95,
+           -avg(p.pnl * r.scale) FILTER (WHERE r.worst_no <= (SELECT count(*) * 25 / 1000 FROM numbered))     AS part_es_975
+    FROM pnl p JOIN rescaled r USING (trade_date)
+    GROUP BY p.holding
 ),
 saved AS (
     SELECT CASE WHEN enough THEN (SELECT count(*) FROM numbered n
@@ -141,7 +151,13 @@ saved AS (
                                    LEFT JOIN daily_var v ON v.as_of = n.as_of AND v.is_main
                                    WHERE coalesce(greatest(abs(v.var_95 - a.var_95), abs(v.var_99 - a.var_99),
                                                            abs(v.es_975 - a.es_975)) > 1, TRUE))
-                ELSE 0 END                                                                                   AS differs
+                ELSE 0 END                                                                                   AS differs,
+           CASE WHEN enough THEN (SELECT count(*) FROM parts_again g
+                                   FULL JOIN var_driver d USING (holding)
+                                   WHERE coalesce(greatest(abs(d.own_var_95 - g.own_var_95), abs(d.part_var_95 - g.part_var_95),
+                                                           abs(d.part_es_975 - g.part_es_975)) > 1, TRUE)
+                                      OR d.as_of <> (SELECT max(trade_date) FROM numbered))
+                ELSE 0 END                                                                                   AS parts_differ
     FROM again a
 )
 
@@ -161,8 +177,9 @@ LATERAL (VALUES
     ( 9, 'replay',    'Holdings do not add up to the day''s total',       r.wrong_total,    FALSE, 'The view drops or repeats a position'),
     (10, 'VaR',       'Day without all 8 methods and one main number',    v.incomplete,     FALSE, 'Run  python -m src.risk.daily_var --load'),
     (11, 'VaR',       'Main VaR differs from a second calculation',       v.differs,        FALSE, 'Portfolio or prices changed: run  python -m src.risk.daily_var --load'),
-    (12, 'put',       'Days without a put like the one held',             u.no_similar,     TRUE,  'The usual put is replayed instead'),
-    (13, 'put',       'Similar puts that traded under 100 lots',          u.thin,           TRUE,  'Their prices are less reliable'),
-    (14, 'put',       'Replayed put lost more than ours is worth',        u.costlier,       TRUE,  'It was dearer than ours. Nearly always on days when the market rose')
+    (12, 'VaR',       'Holding''s part differs from a second calculation', v.parts_differ,  FALSE, 'Portfolio or prices changed: run  python -m src.risk.daily_var --load'),
+    (13, 'put',       'Days without a put like the one held',             u.no_similar,     TRUE,  'The usual put is replayed instead'),
+    (14, 'put',       'Similar puts that traded under 100 lots',          u.thin,           TRUE,  'Their prices are less reliable'),
+    (15, 'put',       'Replayed put lost more than ours is worth',        u.costlier,       TRUE,  'It was dearer than ours. Nearly always on days when the market rose')
 ) AS checks (check_no, area, check_name, found, known, note)
 ORDER BY check_no;

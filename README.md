@@ -28,7 +28,7 @@ After loading new prices, run these in order:
 
 ```powershell
 python -m src.risk.portfolio --load     # buy the portfolio again at the newest prices
-python -m src.risk.daily_var --load     # work out its VaR (about a minute)
+python -m src.risk.daily_var --load     # work out its VaR, and which holdings cause it (about a minute)
 python -m src.backtest.report --load    # test that VaR against what happened next
 python -m src.stress.save --load        # stress tests, Greeks, and why each day was a gain or a loss
 ```
@@ -156,6 +156,7 @@ and about 5.5 million rows. The files are not in this repo; the downloader fetch
 | Table | What it holds |
 |---|---|
 | `daily_var` | VaR and ES per day and method. `is_main` marks the number to report |
+| `var_driver` | Each holding's part of the newest main VaR and ES. The parts add up; a hedge's part is negative |
 | `backtest_result` | The backtest, one row per method. `is_main` as above |
 | `stress_result` | What each position would gain or lose in each crash and shock |
 | `greek_exposure` | Delta, gamma, vega and theta of each position, in rupees |
@@ -170,8 +171,8 @@ Five files check the numbers, and say PASS, FAIL or KNOWN for each check:
   because the database refuses them.
 - `sql/10_analytics_checks.sql`: the first five views above. For example, every return is compared with NSE's own
   "previous close", except on days with a corporate action. The views never use that price.
-- `sql/15_risk_checks.sql`: the put, the portfolio, the replay and the saved VaR. For example, the main VaR is worked out
-  a second time in SQL, without the Python code.
+- `sql/15_risk_checks.sql`: the put, the portfolio, the replay and the saved VaR. For example, the main VaR and each holding's
+  part of it are worked out a second time in SQL, without the Python code.
 - `sql/17_backtest_checks.sql`: the backtest. Every test result is worked out a second time in SQL. It also warns when the main VaR
   fails a test or its traffic light isn't green.
 - `sql/19_stress_checks.sql`: the stress tests, the Greeks and the causes. The made-up shocks and the Greeks are worked out a second time in SQL,

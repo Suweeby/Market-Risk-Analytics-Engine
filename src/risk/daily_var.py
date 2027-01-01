@@ -1,23 +1,26 @@
-"""Save every day's VaR and ES: the main number, and the other methods beside it.
+"""Save every day's VaR and ES: the main number, the other methods beside it, and which holdings cause the newest one.
 
 For each past close, this works out what every method would have said about the next trading day,
 from the days up to that close only. Module 4 compares those numbers with what happened next.
 It starts on day 251, because the methods need a year to learn from.
+The newest main VaR is also shared out over the holdings (see src/risk/drivers.py).
 
 Like the replay, it is about TODAY's portfolio. New prices change the portfolio, so every run
-replaces the whole table daily_var. Run it after  python -m src.risk.portfolio --load .
+replaces both tables completely. Run it after  python -m src.risk.portfolio --load .
 
 Run from the project root (about a minute):
     python -m src.risk.daily_var            (show the newest day, changes nothing)
-    python -m src.risk.daily_var --load     (replace the table daily_var)
+    python -m src.risk.daily_var --load     (replace the tables daily_var and var_driver)
 """
 import argparse
 import re
+from datetime import date
 
 import pandas as pd
 from psycopg2.extras import execute_values
 
 from src.db import get_engine
+from src.risk.drivers import component_table
 from src.risk.history import LAKH, daily_table, read_history
 from src.risk.var import RECENT_DAYS, risk_table
 from src.risk.volatility import fit_garch
@@ -53,6 +56,16 @@ def replace_table(cursor, days: pd.DataFrame) -> int:
     return cursor.fetchone()[0]
 
 
+def replace_drivers(cursor, as_of: date, parts: pd.DataFrame) -> int:
+    """Do the same for the holdings' parts of the newest main VaR, as drivers.component_table returns them."""
+    rows = [(holding, as_of, *(round(amount, 2) for amount in amounts))
+            for holding, amounts in zip(parts.index, parts[["own VaR", "part of VaR", "part of ES"]].to_numpy().tolist())]
+    cursor.execute("DELETE FROM var_driver")
+    execute_values(cursor, "INSERT INTO var_driver (holding, as_of, own_var_95, part_var_95, part_es_975) VALUES %s", rows)
+    cursor.execute("SELECT count(*) FROM var_driver")
+    return cursor.fetchone()[0]
+
+
 def show(days: pd.DataFrame) -> None:
     lakhs = days / LAKH
     newest = lakhs.index[-1][0]
@@ -68,20 +81,22 @@ def show(days: pd.DataFrame) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Work out VaR and ES for every day, by every method.")
-    parser.add_argument("--load", action="store_true", help="replace the table daily_var")
+    parser.add_argument("--load", action="store_true", help="replace the tables daily_var and var_driver")
     args = parser.parse_args()
 
     connection = get_engine().raw_connection()
     try:
         with connection.cursor() as cursor:
-            days = var_by_day(daily_table(read_history(cursor), "holding").sum(axis=1))
+            by_holding = daily_table(read_history(cursor), "holding")
+            days = var_by_day(by_holding.sum(axis=1))
             show(days)
             if not args.load:
                 print("\nNothing was saved. Add --load to put them in the database.")
                 return
             saved = replace_table(cursor, days)
+            holdings = replace_drivers(cursor, by_holding.index[-1], component_table(by_holding))
         connection.commit()
-        print(f"\nSaved {saved:,} rows in daily_var.")
+        print(f"\nSaved {saved:,} rows in daily_var and {holdings} in var_driver.")
     finally:
         connection.close()
 

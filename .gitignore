@@ -13,5 +13,9 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 
+# Power BI: the copy of the data, and settings of this computer
+**/.pbi/cache.abf
+**/.pbi/localSettings.json
+
 # Claude Code notes
 CLAUDE.md

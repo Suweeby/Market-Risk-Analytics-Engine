@@ -15,7 +15,7 @@ built on 5 years of NSE data.
 - [x] Module 4: VaR backtesting (Kupiec, Christoffersen, Basel traffic light)
 - [x] Module 5: Stress testing, Greeks and P&L attribution
 - [x] Module 6: Power BI dashboard
-- [ ] Module 7: Risk memo
+- [x] Module 7: [Risk memo](reports/risk_memo.md), one page with a recommendation
 
 `python -m src.risk.var` shows one-day VaR and Expected Shortfall three ways: historical, with the bell curve, and filtered
 historical, which rescales every past day to today's volatility (EWMA or GARCH). `python -m src.risk.drivers` shows
@@ -33,7 +33,25 @@ python -m src.backtest.report --load    # test that VaR against what happened ne
 python -m src.stress.save --load        # stress tests, Greeks, and why each day was a gain or a loss
 ```
 
-Then open the dashboard and click **Home → Refresh**.
+Then open the dashboard and click **Home → Refresh**, and write the memo again with `python -m src.memo.write`.
+
+## The risk memo
+
+[**One page for a head of trading**](reports/risk_memo.md): what could this portfolio lose, can the VaR be trusted, and what should we do?
+
+It recommends buying 20 more lots of the NIFTY put, 40 in total, for ₹0.50 lakh. Below the put's strike, today's hedges win back 62% of every
+further fall. With 40 lots they win back all of it, so the loss stops growing:
+
+| NIFTY falls in one day by | Loss with today's hedges | Loss with 40 lots of the put |
+|---|---|---|
+| 10% | ₹49.0 lakh | ₹34.2 lakh |
+| 15% | ₹65.2 lakh | ₹34.8 lakh |
+| 20% | ₹80.7 lakh | ₹33.8 lakh |
+
+`python -m src.memo.hedges` compares fewer and more hedges. `python -m src.memo.write` fills in every number from the saved results. It writes
+nothing when new numbers no longer support the words, and says which claim is no longer true. The words are in `src/memo/template.md`.
+
+The memo is dated by its prices, 24 December 2026, and the limits below apply to it too.
 
 ## The dashboard
 
@@ -237,7 +255,7 @@ docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/15_risk_checks.
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/19_stress_checks.sql
 ```
 
-VaR needs more than 250 days of prices, so one month is too short for it and for the backtest.
+VaR needs more than 250 days of prices, so one month is too short for it, the backtest and the memo.
 The stress tests do run on one month (they fetch a few old files from NSE first), but their betas are rough then.
 
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.

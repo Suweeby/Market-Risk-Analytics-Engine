@@ -7,34 +7,22 @@ model Model
 		legacyRedirects
 		returnErrorValuesAsNull
 
-annotation __PBI_TimeIntelligenceEnabled = 1
+annotation __PBI_TimeIntelligenceEnabled = 0
 
-annotation PBI_QueryOrder = ["public backtest_result","public daily_var","public dim_date","public greek_exposure","public pnl_attribution","public portfolio_position","public stress_result","public v_backtest","public var_driver"]
+annotation PBI_QueryOrder = ["_Measures","backtest_result","daily_var","dim_date","greek_exposure","pnl_attribution","portfolio_position","stress_result","v_backtest","var_driver"]
 
 annotation PBI_ProTooling = ["DevMode"]
 
-ref table 'public backtest_result'
-ref table DateTableTemplate_cbc8a652-1d03-4a02-91e6-b839250240c4
-ref table LocalDateTable_c14368f8-563e-49db-9309-b6551f420b90
-ref table LocalDateTable_4888ceb2-aa7b-420e-9e8c-77c18c7a9f1b
-ref table 'public daily_var'
-ref table LocalDateTable_e22d29f1-e4f8-479b-a937-16318265f51e
-ref table 'public dim_date'
-ref table LocalDateTable_44e47e75-5b24-4ae7-97dd-3eaf4cbd3f95
-ref table 'public greek_exposure'
-ref table LocalDateTable_8149f049-e516-4c81-ae51-c259897fc25f
-ref table 'public pnl_attribution'
-ref table LocalDateTable_e9d8a301-3460-457e-a2ce-8a7222931f2b
-ref table 'public portfolio_position'
-ref table LocalDateTable_1bc7ac0b-7fed-4125-91fb-f596ba057abf
-ref table 'public stress_result'
-ref table LocalDateTable_48a98f4e-5c44-45a8-a5ed-883680fec3d9
-ref table LocalDateTable_f796cc40-1c07-44ef-9177-c8ff03791be1
-ref table 'public v_backtest'
-ref table LocalDateTable_cea5052f-3017-494a-a0d6-bdbe0d0ec64b
-ref table LocalDateTable_bce9a7f4-1793-4124-b6f6-09920e6e38e3
-ref table 'public var_driver'
-ref table LocalDateTable_5e168370-c387-4fe6-bd4f-58feb2c9544b
+ref table backtest_result
+ref table daily_var
+ref table dim_date
+ref table greek_exposure
+ref table pnl_attribution
+ref table portfolio_position
+ref table stress_result
+ref table v_backtest
+ref table var_driver
+ref table _Measures
 
 ref cultureInfo en-US
 

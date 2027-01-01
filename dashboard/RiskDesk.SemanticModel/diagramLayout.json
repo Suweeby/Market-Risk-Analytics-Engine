@@ -10,118 +10,131 @@
       "nodes": [
         {
           "location": {
-            "x": 1186.5213709680734,
-            "y": 219.63638823669288
+            "x": 0,
+            "y": 0
           },
-          "nodeIndex": "public backtest_result",
+          "nodeIndex": "backtest_result",
           "nodeLineageTag": "e1bd7802-cd3f-444a-b0ae-4e927b09f1d2",
           "size": {
             "height": 300,
-            "width": 234
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 1470.6982592028035,
-            "y": 270.9613808691289
+            "x": 0,
+            "y": 380
           },
-          "nodeIndex": "public daily_var",
+          "nodeIndex": "daily_var",
           "nodeLineageTag": "85bfd7a0-6fb3-443e-a216-fe48092f914f",
           "size": {
-            "height": 224,
-            "width": 234
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 1704.6982592028035,
-            "y": 260.16894282536475
+            "x": 360,
+            "y": 0
           },
-          "nodeIndex": "public dim_date",
+          "nodeIndex": "dim_date",
           "nodeLineageTag": "f23df639-1d4a-4a97-8828-675dc3ebe667",
           "size": {
             "height": 300,
-            "width": 234
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 602.95523954195835,
-            "y": -50
+            "x": 1200,
+            "y": 380
           },
-          "nodeIndex": "public greek_exposure",
+          "nodeIndex": "greek_exposure",
           "nodeLineageTag": "c4760e33-1f37-47bb-a74a-479ced319115",
           "size": {
-            "height": 248,
-            "width": 234
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 90.671502964139677,
-            "y": 594.33788565072939
+            "x": 480,
+            "y": 380
           },
-          "nodeIndex": "public pnl_attribution",
+          "nodeIndex": "pnl_attribution",
           "nodeLineageTag": "9c94e14e-df78-4451-a50e-a29949f7db25",
           "size": {
-            "height": 176,
-            "width": 234
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 334.17084671875807,
-            "y": 248.17155565038411
+            "x": 720,
+            "y": 0
           },
-          "nodeIndex": "public portfolio_position",
+          "nodeIndex": "portfolio_position",
           "nodeLineageTag": "7d653e8c-10f3-4213-b2c1-437ade31d944",
           "size": {
-            "height": 296,
-            "width": 234
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 50,
-            "y": 14.803870063005661
+            "x": 720,
+            "y": 380
           },
-          "nodeIndex": "public stress_result",
+          "nodeIndex": "stress_result",
           "nodeLineageTag": "14e7a699-19ee-4112-b562-3a7e1b1a2dbb",
           "size": {
-            "height": 272,
-            "width": 234
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 902.33661978744362,
-            "y": 200.70149741403662
+            "x": 240,
+            "y": 380
           },
-          "nodeIndex": "public v_backtest",
+          "nodeIndex": "v_backtest",
           "nodeLineageTag": "eed6d2f0-edd2-4e8d-8702-08c2181b268c",
           "size": {
             "height": 300,
-            "width": 234
+            "width": 220
           },
           "zIndex": 0
         },
         {
           "location": {
-            "x": 618.33661978744362,
-            "y": 541.91775417038662
+            "x": 960,
+            "y": 380
           },
-          "nodeIndex": "public var_driver",
+          "nodeIndex": "var_driver",
           "nodeLineageTag": "326c0de2-6c4f-4cbe-932b-8f5e870f24f7",
           "size": {
-            "height": 200,
-            "width": 234
+            "height": 300,
+            "width": 220
+          },
+          "zIndex": 0
+        },
+        {
+          "location": {
+            "x": 1080,
+            "y": 0
+          },
+          "nodeIndex": "_Measures",
+          "nodeLineageTag": "2ef3fadd-b8f9-5102-b3ca-0f118d5ad00d",
+          "size": {
+            "height": 300,
+            "width": 220
           },
           "zIndex": 0
         }

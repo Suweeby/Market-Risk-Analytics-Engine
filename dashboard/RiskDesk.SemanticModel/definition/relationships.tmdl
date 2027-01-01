@@ -1,88 +1,36 @@
-relationship 2c84910e-ccf9-4c11-a72f-c349d36345b2
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public backtest_result'.first_day
-	toColumn: LocalDateTable_c14368f8-563e-49db-9309-b6551f420b90.Date
-
-relationship 63f00cb1-aab9-4e4d-95fc-d52af34af390
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public backtest_result'.last_day
-	toColumn: LocalDateTable_4888ceb2-aa7b-420e-9e8c-77c18c7a9f1b.Date
-
-relationship a03fcec4-c72b-4046-baa4-3aa513a9fd91
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public daily_var'.as_of
-	toColumn: LocalDateTable_e22d29f1-e4f8-479b-a937-16318265f51e.Date
-
-relationship 298b3fdb-7da0-413c-8f5d-4a62b24d4cf7
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public dim_date'.trade_date
-	toColumn: LocalDateTable_44e47e75-5b24-4ae7-97dd-3eaf4cbd3f95.Date
-
-relationship 20cd43a9-2896-4688-9675-41997ee22100
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public greek_exposure'.as_of
-	toColumn: LocalDateTable_8149f049-e516-4c81-ae51-c259897fc25f.Date
-
-relationship ac563ea7-29b7-4b45-b33d-732a948aa3db
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public pnl_attribution'.trade_date
-	toColumn: LocalDateTable_e9d8a301-3460-457e-a2ce-8a7222931f2b.Date
-
-relationship a66760ee-f663-42f0-b46f-cef77c1406f6
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public portfolio_position'.as_of
-	toColumn: LocalDateTable_1bc7ac0b-7fed-4125-91fb-f596ba057abf.Date
-
-relationship a9291d95-adcb-4230-9ec7-dbcb19c4e296
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public stress_result'.crash_day
-	toColumn: LocalDateTable_48a98f4e-5c44-45a8-a5ed-883680fec3d9.Date
-
-relationship a88d5ed5-5214-440c-9f0e-b2241b5e43d4
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public stress_result'.as_of
-	toColumn: LocalDateTable_f796cc40-1c07-44ef-9177-c8ff03791be1.Date
-
-relationship 90422e69-d665-41d5-95f4-5d6185c87e72
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public v_backtest'.trade_date
-	toColumn: LocalDateTable_cea5052f-3017-494a-a0d6-bdbe0d0ec64b.Date
-
-relationship ff3bc75c-ec34-42f7-be47-5cf6b15f0e94
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public v_backtest'.as_of
-	toColumn: LocalDateTable_bce9a7f4-1793-4124-b6f6-09920e6e38e3.Date
-
-relationship 62d2e30b-453d-4001-8d85-06d8673a84f3
-	joinOnDateBehavior: datePartOnly
-	fromColumn: 'public var_driver'.as_of
-	toColumn: LocalDateTable_5e168370-c387-4fe6-bd4f-58feb2c9544b.Date
-
 relationship AutoDetected_f9f56070-77db-415f-8a3c-0f66cc0207e4
-	fromColumn: 'public daily_var'.method
-	toColumn: 'public backtest_result'.method
+	fromColumn: daily_var.method
+	toColumn: backtest_result.method
 
 relationship AutoDetected_8fe24580-a038-4f8b-948c-f34b2a409d97
-	fromColumn: 'public v_backtest'.method
-	toColumn: 'public backtest_result'.method
+	fromColumn: v_backtest.method
+	toColumn: backtest_result.method
 
 relationship AutoDetected_79c82b5a-4e01-41bf-82be-08f7962c1794
-	crossFilteringBehavior: bothDirections
-	fromCardinality: one
-	fromColumn: 'public greek_exposure'.holding
-	toColumn: 'public portfolio_position'.holding
+	fromColumn: greek_exposure.holding
+	toColumn: portfolio_position.holding
 
 relationship AutoDetected_446106c7-2094-4fb4-8cc5-56f559c02391
-	fromColumn: 'public pnl_attribution'.holding
-	toColumn: 'public portfolio_position'.holding
+	fromColumn: pnl_attribution.holding
+	toColumn: portfolio_position.holding
 
 relationship AutoDetected_c179c530-79cc-4224-a4c6-f04e2205dde2
-	fromColumn: 'public stress_result'.holding
-	toColumn: 'public portfolio_position'.holding
+	fromColumn: stress_result.holding
+	toColumn: portfolio_position.holding
 
 relationship AutoDetected_972510b2-8069-4463-93ae-95ded5bc304f
-	crossFilteringBehavior: bothDirections
-	fromCardinality: one
-	fromColumn: 'public var_driver'.holding
-	toColumn: 'public portfolio_position'.holding
+	fromColumn: var_driver.holding
+	toColumn: portfolio_position.holding
+
+relationship fb90dee3-da1d-5be3-b254-5b33eec8047e
+	fromColumn: daily_var.as_of
+	toColumn: dim_date.trade_date
+
+relationship aee23e4d-2417-5c97-b50d-f40bf638697d
+	fromColumn: v_backtest.trade_date
+	toColumn: dim_date.trade_date
+
+relationship ab822cc9-1be2-5b6c-83ed-790eea6579b3
+	fromColumn: pnl_attribution.trade_date
+	toColumn: dim_date.trade_date
 

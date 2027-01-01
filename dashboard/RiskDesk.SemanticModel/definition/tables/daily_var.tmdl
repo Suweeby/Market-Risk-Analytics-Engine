@@ -1,70 +1,71 @@
-table 'public daily_var'
+table daily_var
 	lineageTag: 85bfd7a0-6fb3-443e-a216-fe48092f914f
 
 	column as_of
 		dataType: dateTime
-		formatString: Long Date
+		isHidden
+		formatString: dd mmm yyyy
 		lineageTag: 9211bc01-a2e6-458d-bc93-b1d88684635f
 		summarizeBy: none
 		sourceColumn: as_of
 
-		variation Variation
-			isDefault
-			relationship: a03fcec4-c72b-4046-baa4-3aa513a9fd91
-			defaultHierarchy: LocalDateTable_e22d29f1-e4f8-479b-a937-16318265f51e.'Date Hierarchy'
-
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation UnderlyingDateTimeDataType = Date
 
 	column method
 		dataType: string
+		isHidden
 		lineageTag: bad12eb8-cad6-4356-a616-4e3aa661ef1a
 		summarizeBy: none
 		sourceColumn: method
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column is_main
 		dataType: boolean
+		isHidden
 		formatString: """TRUE"";""TRUE"";""FALSE"""
 		lineageTag: e0fa4a81-0024-4222-8e4b-34d408b78dcb
 		summarizeBy: none
 		sourceColumn: is_main
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column var_95
 		dataType: double
+		isHidden
 		lineageTag: e525a6dc-2641-4413-9296-4ddeb2273e37
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: var_95
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
 	column var_99
 		dataType: double
+		isHidden
 		lineageTag: cca73228-206c-43f8-8bd1-e8da2fbdbd08
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: var_99
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
 	column es_975
 		dataType: double
+		isHidden
 		lineageTag: 1a03feab-3bb9-4ace-933a-211604fe8308
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: es_975
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
-	partition 'public daily_var' = m
+	partition daily_var = m
 		mode: import
 		source =
 				let

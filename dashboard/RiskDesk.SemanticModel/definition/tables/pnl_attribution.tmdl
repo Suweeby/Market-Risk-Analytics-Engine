@@ -1,49 +1,63 @@
-table 'public pnl_attribution'
+table pnl_attribution
 	lineageTag: 9c94e14e-df78-4451-a50e-a29949f7db25
 
 	column trade_date
 		dataType: dateTime
-		formatString: Long Date
+		isHidden
+		formatString: dd mmm yyyy
 		lineageTag: 2ab8af62-8006-44d3-975c-b12be3d47bc2
 		summarizeBy: none
 		sourceColumn: trade_date
 
-		variation Variation
-			isDefault
-			relationship: ac563ea7-29b7-4b45-b33d-732a948aa3db
-			defaultHierarchy: LocalDateTable_e9d8a301-3460-457e-a2ce-8a7222931f2b.'Date Hierarchy'
-
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation UnderlyingDateTimeDataType = Date
 
 	column holding
 		dataType: string
+		isHidden
 		lineageTag: 2a6cfead-8cab-42d3-8060-d94114b40b7b
 		summarizeBy: none
 		sourceColumn: holding
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column cause
 		dataType: string
+		isHidden
 		lineageTag: bc6a34aa-e6bc-4e93-a5a5-cd0a8356ccca
 		summarizeBy: none
 		sourceColumn: cause
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column pnl
 		dataType: double
+		isHidden
 		lineageTag: ca93f4a1-4275-41a1-a43b-28eb080f686c
 		summarizeBy: sum
 		sourceColumn: pnl
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
-	partition 'public pnl_attribution' = m
+	/// The cause of a profit or loss, in words.
+	column why = SWITCH(pnl_attribution[cause], "nifty", "NIFTY moved", "own", "Their own moves", "time", "Time passed", "volatility", "Volatility changed", "Not explained")
+		dataType: string
+		lineageTag: 4f11261f-9b30-5175-87ed-8aa89dc8c41f
+		summarizeBy: none
+		sortByColumn: why_no
+
+	/// Only there to sort the causes.
+	column why_no = SWITCH(pnl_attribution[cause], "nifty", 1, "own", 2, "time", 3, "volatility", 4, 5)
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 2095f78f-0bcf-5cbf-b7a3-5dee093ae292
+		summarizeBy: none
+
+	partition pnl_attribution = m
 		mode: import
 		source =
 				let

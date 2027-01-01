@@ -1,4 +1,4 @@
-table 'public portfolio_position'
+table portfolio_position
 	lineageTag: 7d653e8c-10f3-4213-b2c1-437ade31d944
 
 	column holding
@@ -7,15 +7,16 @@ table 'public portfolio_position'
 		summarizeBy: none
 		sourceColumn: holding
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column kind
 		dataType: string
+		isHidden
 		lineageTag: 1d6ae1aa-e934-414b-a280-75879bb26c80
 		summarizeBy: none
 		sourceColumn: kind
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column sector
 		dataType: string
@@ -23,73 +24,73 @@ table 'public portfolio_position'
 		summarizeBy: none
 		sourceColumn: sector
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column as_of
 		dataType: dateTime
-		formatString: Long Date
+		isHidden
+		formatString: dd mmm yyyy
 		lineageTag: 809afc67-4c2c-49a6-ae75-7af667680f48
 		summarizeBy: none
 		sourceColumn: as_of
 
-		variation Variation
-			isDefault
-			relationship: a66760ee-f663-42f0-b46f-cef77c1406f6
-			defaultHierarchy: LocalDateTable_1bc7ac0b-7fed-4125-91fb-f596ba057abf.'Date Hierarchy'
-
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation UnderlyingDateTimeDataType = Date
 
 	column instrument_id
 		dataType: int64
+		isHidden
 		formatString: 0
 		lineageTag: 3fc4323d-a3a6-408d-b813-61487e85088e
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: instrument_id
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column quantity
 		dataType: int64
-		formatString: 0
+		formatString: #,##0
 		lineageTag: f7f970e4-421f-4c48-90bf-91f791230d5c
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: quantity
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column price
 		dataType: double
+		formatString: #,##0.00
 		lineageTag: 2335c982-9a3f-4024-86be-4afd0e8829f6
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: price
 
-		annotation SummarizationSetBy = Automatic
-
-		annotation PBI_FormatHint = {"isGeneralNumber":true}
+		annotation SummarizationSetBy = User
 
 	column value
 		dataType: double
+		formatString: #,##0
 		lineageTag: c887796e-2d87-48f0-9f6b-06727aa4df75
 		summarizeBy: sum
 		sourceColumn: value
 
-		annotation SummarizationSetBy = Automatic
-
-		annotation PBI_FormatHint = {"isGeneralNumber":true}
+		annotation SummarizationSetBy = User
 
 	column exposure
 		dataType: double
+		formatString: #,##0
 		lineageTag: 44246013-40ca-45cd-9e02-91af89ce62e9
 		summarizeBy: sum
 		sourceColumn: exposure
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
-		annotation PBI_FormatHint = {"isGeneralNumber":true}
+	/// The future and the put are hedges: they are there to gain when the rest loses.
+	column side = SWITCH(portfolio_position[kind], "share", "Shares and gold", "gold", "Shares and gold", "cash", "Cash", "Hedges")
+		dataType: string
+		lineageTag: 9fe0dbc2-13bd-5f22-8528-28f980b2d905
+		summarizeBy: none
 
-	partition 'public portfolio_position' = m
+	partition portfolio_position = m
 		mode: import
 		source =
 				let

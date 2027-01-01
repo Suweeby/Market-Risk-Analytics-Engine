@@ -1,4 +1,4 @@
-table 'public stress_result'
+table stress_result
 	lineageTag: 14e7a699-19ee-4112-b562-3a7e1b1a2dbb
 
 	column test
@@ -6,59 +6,51 @@ table 'public stress_result'
 		lineageTag: 604eabfa-972f-464c-812d-41504d31a6d1
 		summarizeBy: none
 		sourceColumn: test
+		sortByColumn: test_no
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column test_no
 		dataType: int64
+		isHidden
 		formatString: 0
 		lineageTag: 4a3f77a2-4faa-48dc-a275-9259950048e6
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: test_no
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column crash_day
 		dataType: dateTime
-		formatString: Long Date
+		formatString: dd mmm yyyy
 		lineageTag: 69e72988-1efc-4e8d-948a-90caa20f2856
 		summarizeBy: none
 		sourceColumn: crash_day
 
-		variation Variation
-			isDefault
-			relationship: a9291d95-adcb-4230-9ec7-dbcb19c4e296
-			defaultHierarchy: LocalDateTable_48a98f4e-5c44-45a8-a5ed-883680fec3d9.'Date Hierarchy'
-
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation UnderlyingDateTimeDataType = Date
 
 	column as_of
 		dataType: dateTime
-		formatString: Long Date
+		isHidden
+		formatString: dd mmm yyyy
 		lineageTag: f0372b3f-37c1-47a2-9323-48f2fe682560
 		summarizeBy: none
 		sourceColumn: as_of
 
-		variation Variation
-			isDefault
-			relationship: a88d5ed5-5214-440c-9f0e-b2241b5e43d4
-			defaultHierarchy: LocalDateTable_f796cc40-1c07-44ef-9177-c8ff03791be1.'Date Hierarchy'
-
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation UnderlyingDateTimeDataType = Date
 
 	column nifty_move
 		dataType: double
+		formatString: 0.0%
 		lineageTag: 66402d9a-616f-40b1-82de-318d5bcbf516
-		summarizeBy: sum
+		summarizeBy: none
 		sourceColumn: nifty_move
 
-		annotation SummarizationSetBy = Automatic
-
-		annotation PBI_FormatHint = {"isGeneralNumber":true}
+		annotation SummarizationSetBy = User
 
 	column put_estimated
 		dataType: boolean
@@ -67,27 +59,35 @@ table 'public stress_result'
 		summarizeBy: none
 		sourceColumn: put_estimated
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column holding
 		dataType: string
+		isHidden
 		lineageTag: ffe6ed02-132b-4fe1-a9e4-aef3ca1eeaa8
 		summarizeBy: none
 		sourceColumn: holding
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 	column pnl
 		dataType: double
+		isHidden
 		lineageTag: 4d3525c8-c1c0-4d3d-b493-529dce19bf9a
 		summarizeBy: sum
 		sourceColumn: pnl
 
-		annotation SummarizationSetBy = Automatic
+		annotation SummarizationSetBy = User
 
 		annotation PBI_FormatHint = {"isGeneralNumber":true}
 
-	partition 'public stress_result' = m
+	/// Did it really happen, or is it made up?
+	column type = IF(ISBLANK(stress_result[crash_day]), "What-if shock", "Real crash")
+		dataType: string
+		lineageTag: bba7e8b8-265d-52ca-9dd0-9b111567819d
+		summarizeBy: none
+
+	partition stress_result = m
 		mode: import
 		source =
 				let

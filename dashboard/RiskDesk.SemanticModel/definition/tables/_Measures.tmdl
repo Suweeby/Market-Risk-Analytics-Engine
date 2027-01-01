@@ -1,0 +1,274 @@
+/// All the formulas, in one folder per page of the report. This table has no data of its own.
+table _Measures
+	lineageTag: 2ef3fadd-b8f9-5102-b3ca-0f118d5ad00d
+
+	/// In lakh. On 95 days out of 100 the next day should lose less than this.
+	/// The main method, on the newest day that is shown.
+	measure 'VaR 95%' =
+			VAR newest = MAX(daily_var[as_of])
+			RETURN CALCULATE(SUM(daily_var[var_95]), REMOVEFILTERS(backtest_result), daily_var[is_main] = TRUE(), daily_var[as_of] = newest) / 100000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: a317d6fd-f1e6-58bb-8e83-812062f94b1d
+
+	/// In lakh. The same for 99 days out of 100.
+	measure 'VaR 99%' =
+			VAR newest = MAX(daily_var[as_of])
+			RETURN CALCULATE(SUM(daily_var[var_99]), REMOVEFILTERS(backtest_result), daily_var[is_main] = TRUE(), daily_var[as_of] = newest) / 100000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: f8a42504-4033-5a1e-a829-d024f79374c9
+
+	/// In lakh. The average loss on the worst 2.5% of days.
+	measure 'ES 97.5%' =
+			VAR newest = MAX(daily_var[as_of])
+			RETURN CALCULATE(SUM(daily_var[es_975]), REMOVEFILTERS(backtest_result), daily_var[is_main] = TRUE(), daily_var[as_of] = newest) / 100000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: 122249be-f306-5c1a-950a-564ed7147f59
+
+	/// The VaR as a share of the portfolio's Rs 10 crore.
+	measure 'VaR 95% of the portfolio' = DIVIDE([VaR 95%] * 100000, CALCULATE(SUM(portfolio_position[value]), REMOVEFILTERS(portfolio_position)))
+		formatString: 0.00%
+		displayFolder: 1 Risk summary
+		lineageTag: aec5c059-f4f3-5998-931e-5541fac5dee0
+
+	/// In lakh. How much of the main 95% VaR a holding causes. The parts add up to the VaR.
+	/// Negative = it takes risk away.
+	measure 'Part of VaR' = SUM(var_driver[part_var_95]) / 100000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: 0ebfdec5-9549-50fa-9245-e981c8e831ce
+
+	/// In lakh. The same for the ES.
+	measure 'Part of ES' = SUM(var_driver[part_es_975]) / 100000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: 20197b49-4936-551b-8fee-4f7b66876cb0
+
+	/// In lakh. The VaR of one holding by itself. Empty for several holdings, because these don't add up.
+	measure 'VaR alone' = IF(HASONEVALUE(portfolio_position[holding]), SUM(var_driver[own_var_95]) / 100000)
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: b1e97261-52e1-5e3a-84b9-601fbd858a77
+
+	/// In crore.
+	measure 'Portfolio value' = SUM(portfolio_position[value]) / 10000000
+		formatString: 0.00
+		displayFolder: 1 Risk summary
+		lineageTag: 8c599124-c0cf-55cc-abb2-beaa9dd17cc5
+
+	/// The day of the newest prices.
+	measure 'Prices as of' = MAX(portfolio_position[as_of])
+		formatString: dd mmm yyyy
+		displayFolder: 1 Risk summary
+		lineageTag: 8495b913-49c4-5e28-b3f8-0bf69cc0484d
+
+	/// The VaR method that is chosen on the page, or else the main one.
+	measure 'Method shown' =
+			SELECTEDVALUE(backtest_result[method],
+				CALCULATE(MAX(backtest_result[method]), REMOVEFILTERS(backtest_result), backtest_result[is_main] = TRUE())
+			)
+		displayFolder: 2 Backtest
+		lineageTag: 7bb852ac-bdb4-5d9b-995e-80c574f0921e
+
+	/// In lakh, negative = loss. Today's portfolio, replayed on one past day.
+	/// Empty for several days: every day starts from the same portfolio, so they don't make a growth chart.
+	measure 'Profit of the day' =
+			IF(HASONEVALUE(dim_date[trade_date]),
+				VAR shown = [Method shown]
+				RETURN CALCULATE(SUM(v_backtest[pnl]), backtest_result[method] = shown) / 100000
+			)
+		formatString: 0.00
+		displayFolder: 2 Backtest
+		lineageTag: 3e443799-8c36-526b-880b-4e91f64c9b34
+
+	/// In lakh. The 95% VaR as a loss, to draw under the profit. It was worked out the evening before.
+	measure 'Loss limit 95%' =
+			IF(HASONEVALUE(dim_date[trade_date]),
+				VAR shown = [Method shown]
+				RETURN -CALCULATE(SUM(v_backtest[var_95]), backtest_result[method] = shown) / 100000
+			)
+		formatString: 0.00
+		displayFolder: 2 Backtest
+		lineageTag: 9f36d210-2c04-5d2c-9642-5942377b5f91
+
+	/// In lakh. The same for the 99% VaR.
+	measure 'Loss limit 99%' =
+			IF(HASONEVALUE(dim_date[trade_date]),
+				VAR shown = [Method shown]
+				RETURN -CALCULATE(SUM(v_backtest[var_99]), backtest_result[method] = shown) / 100000
+			)
+		formatString: 0.00
+		displayFolder: 2 Backtest
+		lineageTag: 65797107-3d52-5546-904b-566529a89a82
+
+	/// In lakh. The profit of the day, only on days that lost more than the 95% VaR. For the red dots.
+	measure 'Loss past the limit' =
+			IF(HASONEVALUE(dim_date[trade_date]),
+				VAR shown = [Method shown]
+				RETURN CALCULATE(SUM(v_backtest[pnl]), backtest_result[method] = shown, v_backtest[past_var_95] = TRUE()) / 100000
+			)
+		formatString: 0.00
+		displayFolder: 2 Backtest
+		lineageTag: 84a4c95d-2671-52eb-baf4-21b3bd502dac
+
+	/// Days with a VaR from the evening before.
+	measure 'Days tested' =
+			VAR shown = [Method shown]
+			RETURN CALCULATE(COUNTROWS(v_backtest), backtest_result[method] = shown)
+		formatString: #,##0
+		displayFolder: 2 Backtest
+		lineageTag: c39bea78-d825-5aef-b526-339bdfef6326
+
+	/// Days that lost more than the 95% VaR.
+	measure 'Bad days 95%' =
+			IF([Days tested] > 0,
+				VAR shown = [Method shown]
+				RETURN CALCULATE(COUNTROWS(v_backtest), backtest_result[method] = shown, v_backtest[past_var_95] = TRUE()) + 0
+			)
+		formatString: 0
+		displayFolder: 2 Backtest
+		lineageTag: d4dea608-9bbd-535e-9fec-34c75dfd8536
+
+	/// A right 95% VaR is passed on 5 days out of 100.
+	measure 'Bad days expected 95%' = 0.05 * [Days tested]
+		formatString: 0.0
+		displayFolder: 2 Backtest
+		lineageTag: f95241f3-e0e3-54f7-baa4-7d1ab1f7437c
+
+	/// Days that lost more than the 99% VaR.
+	measure 'Bad days 99%' =
+			IF([Days tested] > 0,
+				VAR shown = [Method shown]
+				RETURN CALCULATE(COUNTROWS(v_backtest), backtest_result[method] = shown, v_backtest[past_var_99] = TRUE()) + 0
+			)
+		formatString: 0
+		displayFolder: 2 Backtest
+		lineageTag: 9e0824d5-c704-574d-8b1e-91b61c153415
+
+	/// A right 99% VaR is passed on 1 day out of 100.
+	measure 'Bad days expected 99%' = 0.01 * [Days tested]
+		formatString: 0.0
+		displayFolder: 2 Backtest
+		lineageTag: 0ded9450-1619-5c09-bb9a-ee8d79fc7a36
+
+	/// Basel: green, yellow or red, from the last 250 days.
+	measure 'Traffic light' =
+			VAR shown = [Method shown]
+			RETURN CALCULATE(MAX(backtest_result[light]), backtest_result[method] = shown)
+		displayFolder: 2 Backtest
+		lineageTag: 0fc35fcf-972e-5d42-b906-ac4f048431ac
+
+	/// Losses past the 99% VaR in the last 250 days. 0 to 4 is green, 5 to 9 yellow, 10 or more red.
+	measure 'Traffic light count' =
+			VAR shown = [Method shown]
+			RETURN CALCULATE(MAX(backtest_result[light_exceptions]), backtest_result[method] = shown)
+		formatString: 0
+		displayFolder: 2 Backtest
+		lineageTag: 1475823e-5866-5518-83fe-274af7095733
+
+	/// In lakh, negative = loss. Empty for several tests: adding up different crashes means nothing.
+	measure 'Stress result' = IF(HASONEVALUE(stress_result[test]), SUM(stress_result[pnl]) / 100000)
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: 88cae208-f615-5877-9bb4-47dbfdd158fd
+
+	/// In lakh. Only the shares and the gold.
+	measure 'Stress without hedges' = CALCULATE([Stress result], KEEPFILTERS(portfolio_position[side] = "Shares and gold"))
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: c8e843e0-45c4-53a4-b9b6-cd78bb9e4496
+
+	/// In lakh. What the sold future and the put bring in.
+	measure 'Stress, hedges only' = CALCULATE([Stress result], KEEPFILTERS(portfolio_position[side] = "Hedges"))
+		formatString: 0.00
+		displayFolder: 3 Stress
+		lineageTag: 235aa138-7c89-5ade-9e29-986194812369
+
+	/// How many times the main 95% VaR the loss is.
+	measure 'Stress in VaRs' = DIVIDE(-[Stress result], [VaR 95%])
+		formatString: 0.0"x"
+		displayFolder: 3 Stress
+		lineageTag: 9a8cd285-91cd-5311-8b48-1d213346293c
+
+	/// No put like ours traded on that crash day, or NSE's price list was too short.
+	measure 'Stress note' = IF(HASONEVALUE(stress_result[test]) && CALCULATE(COUNTROWS(stress_result), stress_result[put_estimated] = TRUE()) > 0, "put is an estimate")
+		displayFolder: 3 Stress
+		lineageTag: 426328f5-c6bd-51f1-aca6-43d7c3fe8696
+
+	/// In rupees. The gain when NIFTY rises 1%.
+	measure Delta = SUM(greek_exposure[delta])
+		formatString: #,##0
+		displayFolder: 4 Derivatives
+		lineageTag: 2bbb0945-c8b5-5042-8533-401e03eb56f2
+
+	/// In rupees. How much the delta grows when NIFTY rises 1%.
+	measure Gamma = SUM(greek_exposure[gamma])
+		formatString: #,##0
+		displayFolder: 4 Derivatives
+		lineageTag: c168570d-5afe-5610-a17f-f1d891559b6b
+
+	/// In rupees. The gain when volatility rises by a tenth.
+	measure Vega = SUM(greek_exposure[vega])
+		formatString: #,##0
+		displayFolder: 4 Derivatives
+		lineageTag: dc37451c-bc54-58eb-a5b6-0f74fe27c4ff
+
+	/// In rupees. The gain when one calendar day passes.
+	measure Theta = SUM(greek_exposure[theta])
+		formatString: #,##0
+		displayFolder: 4 Derivatives
+		lineageTag: 543e8cde-9faf-5e9a-9d25-872e555701ec
+
+	/// In lakh, for one day. Split it by pnl_attribution[why].
+	measure 'Profit by cause' =
+			IF(HASONEVALUE(dim_date[trade_date]),
+				SUM(pnl_attribution[pnl]) / 100000
+			)
+		formatString: 0.00
+		displayFolder: 4 Derivatives
+		lineageTag: 80043874-b01e-589e-80f6-7eeee834368a
+
+	/// How much of the portfolio's ups and downs a cause or a holding explains. Below 0% = it softens them.
+	measure 'Share of the ups and downs' =
+			VAR days =
+				ADDCOLUMNS(
+					VALUES(pnl_attribution[trade_date]),
+					"part", CALCULATE(SUM(pnl_attribution[pnl])),
+					"total", CALCULATE(SUM(pnl_attribution[pnl]), REMOVEFILTERS(pnl_attribution[cause], pnl_attribution[why], pnl_attribution[why_no]), REMOVEFILTERS(portfolio_position))
+				)
+			VAR usual_part = AVERAGEX(days, [part])
+			VAR usual_total = AVERAGEX(days, [total])
+			RETURN DIVIDE(SUMX(days, ([part] - usual_part) * ([total] - usual_total)), SUMX(days, ([total] - usual_total) ^ 2))
+		formatString: 0%
+		displayFolder: 4 Derivatives
+		lineageTag: 32d45c10-492b-5c06-bcdd-5555846e7b18
+
+	/// In lakh. The usual size of a day's profit or loss (its standard deviation).
+	measure 'Usual daily move' = STDEVX.S(VALUES(pnl_attribution[trade_date]), CALCULATE(SUM(pnl_attribution[pnl]))) / 100000
+		formatString: 0.00
+		displayFolder: 4 Derivatives
+		lineageTag: 942d1f08-a69b-52a4-87d3-3bd091c527fb
+
+	/// In lakh. The same for the shares and the gold alone.
+	measure 'Usual daily move without hedges' = CALCULATE([Usual daily move], KEEPFILTERS(portfolio_position[side] = "Shares and gold"))
+		formatString: 0.00
+		displayFolder: 4 Derivatives
+		lineageTag: 7b31c155-3953-557a-9303-3c445cac8ca5
+
+	column empty
+		dataType: string
+		isHidden
+		lineageTag: 0f2380b7-c890-5014-84c9-7a6a5e142ed7
+		summarizeBy: none
+		sourceColumn: empty
+
+		annotation SummarizationSetBy = User
+
+	partition _Measures = m
+		mode: import
+		source = #table(type table [empty = text], {})
+
+	annotation PBI_ResultType = Table
+

@@ -58,7 +58,7 @@
                     }
                   },
                   {
-                    "value": "NIFTY falls by a set amount, and each share follows by its usual move.",
+                    "value": "if NIFTY falls, each share follows by its usual move. If only banks, gold or volatility change, the other shares stand still.",
                     "textStyle": {
                       "fontSize": "14pt",
                       "color": "#191919"

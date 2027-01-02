@@ -170,8 +170,9 @@ Know the limits:
 - **The put is the least certain part.** On 6 of the 8 crash days NSE had no put like the one held, so the nearest one is used. Counting only the least
   the put must be worth would change five of those totals, from ₹2 lakh better to ₹17 lakh worse.
 - **When NIFTY falls 20%,** the put's new price is beyond NSE's list, so it counts as strike minus NIFTY.
-- **In the made-up shocks every share follows NIFTY** by its usual amount (its beta). On the 8 real crash days that rule gives a loss of ₹508 lakh on
-  shares and gold, and the real loss was ₹470 lakh. A single share can still fall far more than the rule says.
+- **When NIFTY falls in a made-up shock, every share follows** by its usual amount (its beta). When only banks, gold or volatility change, the other
+  shares stand still. On the 8 real crash days the beta rule gives a loss of ₹508 lakh on shares and gold, and the real loss was ₹470 lakh. A single
+  share can still fall far more than the rule says.
 - **A fall alone is too simple.** On 5 of the crash days, puts much like this one behaved as if volatility had also risen by 36% to 74%.
   That is why one shock combines a 10% fall with 40% more volatility.
 - **Some replayed puts have wrong closing prices,** because they hardly traded. On 13 days that leaves over ₹1 lakh unexplained. Without the

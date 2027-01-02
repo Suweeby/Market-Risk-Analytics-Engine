@@ -2,6 +2,7 @@
 
 Run from the project root:  python -m pytest tests/test_stress.py
 """
+import json
 import re
 import zipfile
 from datetime import date
@@ -462,6 +463,29 @@ def test_each_shock_does_what_its_name_says(shock):
             f"{shock.sector} falls".lower(): -shock.sector_move}
     assert said == pytest.approx({what: size for what, size in does.items() if size and what in said})
     assert sum(size != 0 for size in (shock.nifty, shock.stretch - 1, shock.sector_move)) == len(said)      # and nothing else
+
+
+def about_the_shocks(path: Path) -> str:
+    """What the README or the dashboard's stress page says about how the shares move in the made-up shocks."""
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix == ".json":
+        lines = json.loads(text)["visual"]["objects"]["general"][0]["properties"]["paragraphs"]
+        return next(line for line in ("".join(run["value"] for run in line["textRuns"]) for line in lines) if line.startswith("What-if shock"))
+    limits = text.split("## What would a disaster cost?")[1].split("\n## ")[0].split("\n- ")
+    return next(" ".join(limit.split()) for limit in limits if "(its beta)" in limit)
+
+
+@pytest.mark.parametrize("path", [Path("README.md"), Path("dashboard/RiskDesk.Report/definition/pages/stress/visuals/how_to_read/visual.json")],
+                         ids=["README", "stress page"])
+def test_readers_are_told_when_the_shares_stand_still(path):
+    """The shares follow NIFTY only when NIFTY itself falls. XYZ is no bank and no gold: every shock that leaves it alone must be named."""
+    if not path.exists():
+        pytest.skip("not in the Docker image")
+    pnl, _ = shocks.run(shocks.SHOCKS, BOOK, MARKET, NIFTY, put_with(LIST))
+    xyz = pnl[pnl.holding == "XYZ"].set_index("shock").pnl
+    still = {(shock.sector or "volatility").lower() for shock in shocks.SHOCKS if xyz[shock.name] == 0}
+    told = next((sentence.lower() for sentence in about_the_shocks(path).split(". ") if "stand still" in sentence), "nothing")
+    assert still and {cause for cause in still if cause not in told} == set()
 
 
 def test_the_shock_report(capsys):

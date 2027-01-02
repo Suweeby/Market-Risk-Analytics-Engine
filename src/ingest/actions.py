@@ -12,11 +12,13 @@ split from Rs 10 to Rs 2. sql/07_adjusted_prices.sql uses the factors.
 
 NSE's list has gaps and mistakes. action_fixes.csv (next to this file) corrects them;
 a line there without a factor removes a listed action. Wording this file doesn't know is
-printed, so a new kind of action can't slip through unseen.
+printed, so a new kind of action can't slip through unseen. And it stops when a trading day
+has no report, because some actions are listed on a single day only.
 
 Run from the project root:
     python -m src.ingest.actions            (show what was found, changes nothing)
     python -m src.ingest.actions --load     (replace the table corporate_action)
+    Add --force to go on without a report that NSE doesn't have.
 """
 import argparse
 import csv
@@ -33,6 +35,7 @@ from psycopg2.extras import execute_values
 
 from src.db import get_engine
 from src.ingest.download import RAW_DIR
+from src.ingest.download_actions import trading_days
 from src.ingest.parse import describe_file
 
 FIXES_FILE = Path(__file__).with_name("action_fixes.csv")
@@ -46,6 +49,7 @@ RIGHTS = re.compile(r"R(?:IGH?TS?|GH?TS?|HTS) ?-? ?\d")
 # Lines that never change the price basis. NCRPS: free preference shares. FIRST CL: a payment on partly paid shares.
 HARMLESS = re.compile(r"(?!.*(?:SPLI?T|BONUS ?-? ?\d|CNS|CONS)).*(?:DIV|DV|INTEREST|AGM\b|ANNUAL GENERAL|EO?GM|EXTRA\W*ORD|MERGER"
                       r"|CAP(?:ITAL)? RED|BUY ?BACK|REDEMPTION|DELISTING|SUSPENSION|NCRPS|FIRST CL|CHANGE IN ATTRIBUTE)")
+FORCE_HINT = "If NSE really has no report for that day, add  --force  to go on without it."
 DAYS_AWAY = 60          # how many trading days a share may stay away after its demerger
 
 
@@ -256,12 +260,25 @@ def replace_table(cursor, actions: list[Action]) -> int:
     return cursor.fetchone()[0]
 
 
-def check_up_to_date(cursor, newest_prices: date, raw_dir: Path = RAW_DIR) -> None:
-    """Stop if a split or bonus may be missing in the database. It would look like a crash in every past day's profit."""
+def check_no_gaps(raw_dir: Path = RAW_DIR) -> None:
+    """Stop if a trading day has no report. An action listed only there would be lost, and one cancelled there would be kept."""
+    if missing := sorted(set(trading_days(raw_dir)) - report_files(raw_dir).keys()):
+        examples = ", ".join(map(str, missing[:3])) + (", ..." if len(missing) > 3 else "")
+        raise SystemExit(f"The report with splits and bonuses is missing for {len(missing):,} of the trading days: {examples}. "
+                         f"Run  python -m src.ingest.download_actions  first. {FORCE_HINT}")
+
+
+def check_up_to_date(cursor, newest_prices: date, raw_dir: Path = RAW_DIR, force: bool = False) -> None:
+    """Stop if a split or bonus may be missing in the database. It would look like a crash in every past day's profit.
+
+    force: accept days without a report. The table must still agree with the reports that are there.
+    """
     newest_report = max(report_files(raw_dir), default=None)
-    if newest_report is None or newest_report < newest_prices:
+    if not force and (newest_report is None or newest_report < newest_prices):
         raise SystemExit(f"The newest report with splits and bonuses is of {newest_report or 'no day'}, but the prices go up to {newest_prices}. "
-                         "Run  python -m src.ingest.download_actions  and then  python -m src.ingest.actions --load  first.")
+                         f"Run  python -m src.ingest.download_actions  and then  python -m src.ingest.actions --load  first. {FORCE_HINT}")
+    if not force:
+        check_no_gaps(raw_dir)
 
     cursor.execute("SELECT symbol, ex_date, kind, factor::float FROM corporate_action")
     saved = {row[:3]: row[3] for row in cursor.fetchall()}
@@ -275,8 +292,11 @@ def check_up_to_date(cursor, newest_prices: date, raw_dir: Path = RAW_DIR) -> No
 def main() -> None:
     parser = argparse.ArgumentParser(description="Read corporate actions from NSE's daily reports.")
     parser.add_argument("--load", action="store_true", help="replace the table corporate_action")
+    parser.add_argument("--force", action="store_true", help="go on although the report of a trading day is missing")
     args = parser.parse_args()
 
+    if not args.force:
+        check_no_gaps()
     actions = read_all()
     print(f"{len(actions):,} corporate actions, {min(a.ex_date for a in actions)} to {max(a.ex_date for a in actions)}")
     for kind, count in Counter(a.kind for a in actions).most_common():

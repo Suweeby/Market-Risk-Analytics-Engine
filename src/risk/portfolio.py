@@ -166,6 +166,7 @@ def show(positions: list[Position]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Turn portfolio.csv into positions at the latest prices.")
     parser.add_argument("--load", action="store_true", help="replace the table portfolio_position")
+    parser.add_argument("--force", action="store_true", help="go on although the report with splits and bonuses of a trading day is missing")
     args = parser.parse_args()
 
     plan = read_plan()
@@ -179,7 +180,7 @@ def main() -> None:
                 print("\nNothing was saved. Add --load to put them in the database.")
                 return
             print("\nChecking that the newest splits and bonuses are in the database ...", flush=True)
-            check_up_to_date(cursor, as_of)
+            check_up_to_date(cursor, as_of, force=args.force)
             saved = replace_table(cursor, positions)
         connection.commit()
         print(f"Saved {saved} rows in portfolio_position.")

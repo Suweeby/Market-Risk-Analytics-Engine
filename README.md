@@ -46,7 +46,8 @@ psql -U riskdesk_user -d riskdesk -h localhost -f sql/19_stress_checks.sql      
 ```
 
 A split or bonus that is missing in the database looks like a crash: a 1:1 bonus halves the price. So `portfolio --load` compares the saved ones
-with NSE's reports first, and stops when a report is missing or not loaded.
+with NSE's reports first, and stops when a report is missing or not loaded. `actions --load` also stops when a trading day has no report. If NSE
+really has none for that day, add `--force` to both.
 
 Then open the dashboard and click **Home → Refresh**, and write the memo again with `python -m src.memo.write`.
 

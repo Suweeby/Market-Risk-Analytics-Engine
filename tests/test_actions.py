@@ -204,6 +204,40 @@ def test_a_short_download_only_uses_the_fixes_of_its_own_days(tmp_path):
     assert [(a.symbol, a.ex_date) for a in actions.read_all(tmp_path)] == [("RELIANCE", MONDAY)]
 
 
+# ---------- a day without a report ----------
+
+class WentOn(Exception):
+    """The load got as far as the database."""
+
+
+def test_a_trading_day_without_a_report_stops_the_load(tmp_path, monkeypatch):
+    """LATE is listed one day ahead only. Without that day's report nobody would notice its bonus."""
+    def database():
+        raise WentOn
+
+    def run(*options):
+        monkeypatch.setattr("sys.argv", ["actions", *options])
+        actions.main()
+
+    monkeypatch.setattr(actions, "get_engine", database)
+    monkeypatch.chdir(tmp_path)                                         # data/raw is looked up from here
+    raw, line = tmp_path / "data" / "raw", "EQ,{0},A name,,,,{1},,,BONUS 1:1"
+    for day in (FRIDAY, MONDAY, TUESDAY):
+        write_prices(raw, day, "ABC,EQ,100,100")
+    write_report(raw / "pr", FRIDAY, HEADER, line.format("EARLY", "28/10/2024"))
+    write_report(raw / "pr", TUESDAY, HEADER)
+    for options in ([], ["--load"]):
+        with pytest.raises(SystemExit, match="2024-10-28.*download_actions.*--force"):
+            run(*options)
+    with pytest.raises(WentOn):
+        run("--load", "--force")                                        # NSE really has none: a person decides
+
+    write_report(raw / "pr", MONDAY, HEADER, line.format("LATE", "29/10/2024"))
+    with pytest.raises(WentOn):
+        run("--load")
+    assert [a.symbol for a in actions.read_all()] == ["EARLY", "LATE"]
+
+
 @pytest.mark.skipif(not Path("README.md").exists(), reason="the README is not in the Docker image")
 def test_the_readme_refreshes_splits_and_bonuses_before_the_portfolio():
     after_new_prices = Path("README.md").read_text(encoding="utf-8").split("After every trading day")[1].split("```")[1]

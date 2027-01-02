@@ -16,7 +16,7 @@ import pytest
 from src.ingest import actions
 from src.risk import daily_var, drivers, history, portfolio, var, volatility
 from src.risk.portfolio import Position, Quote, Target
-from test_actions import HEADER, write_report
+from test_actions import HEADER, write_prices, write_report
 from test_analytics import break_view, create_views
 
 
@@ -263,6 +263,15 @@ def test_the_portfolio_is_not_saved_before_the_newest_splits_and_bonuses(cursor,
     actions.replace_table(cursor, actions.read_all())
     portfolio.main()
     assert saved_rows() == len(PLAN) + 1                                                    # and the cash
+
+    cursor.execute("DELETE FROM portfolio_position")
+    write_prices(reports.parent, date(2025, 1, 3), "ABC,EQ,100,100")                        # an older trading day without a report
+    with pytest.raises(SystemExit, match="2025-01-03.*download_actions.*--force"):
+        portfolio.main()
+    assert saved_rows() == 0
+    monkeypatch.setattr("sys.argv", ["portfolio", "--load", "--force"])
+    portfolio.main()
+    assert saved_rows() == len(PLAN) + 1
 
 
 # ---------- 13_portfolio_pnl.sql and src/risk/history.py ----------

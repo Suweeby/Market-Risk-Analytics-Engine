@@ -78,6 +78,14 @@ def test_no_password_and_no_data_in_the_files():
     assert "**/.pbi/cache.abf" in Path(".gitignore").read_text(encoding="utf-8").splitlines()
 
 
+@needs_dashboard
+def test_the_date_beside_the_var_is_the_day_of_that_var():
+    """After  portfolio --load  without  daily_var --load  the portfolio is newer than the VaR. The card must not show its date then."""
+    text = (MODEL / "tables" / "_Measures.tmdl").read_text(encoding="utf-8")
+    days = re.findall(r"measure '(?:VaR 95%|VaR 99%|ES 97\.5%)' =\n\s+VAR newest = (.+)", text)
+    assert days == re.findall(r"measure 'Prices as of' = (.+)", text) * 3
+
+
 def test_ask_writes_a_query():
     assert ask("", "VaR 95%") == 'EVALUATE ROW("m0", [VaR 95%])'
     assert ask("t[c]", "A", "B", where="t[d] = 1") == 'EVALUATE CALCULATETABLE(SUMMARIZECOLUMNS(t[c], "m0", [A], "m1", [B]), t[d] = 1)'

@@ -58,8 +58,8 @@ table _Measures
 		displayFolder: 1 Risk summary
 		lineageTag: 8c599124-c0cf-55cc-abb2-beaa9dd17cc5
 
-	/// The day of the newest prices.
-	measure 'Prices as of' = MAX(portfolio_position[as_of])
+	/// The day whose closing prices the VaR uses: the same day as in the VaR formulas above, even when the portfolio is newer.
+	measure 'Prices as of' = MAX(daily_var[as_of])
 		formatString: dd mmm yyyy
 		displayFolder: 1 Risk summary
 		lineageTag: 8495b913-49c4-5e28-b3f8-0bf69cc0484d

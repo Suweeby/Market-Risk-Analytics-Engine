@@ -78,14 +78,14 @@ def comparisons(engine) -> list[tuple[str, str, list, int]]:
 
     main = tested[tested["is_main"]]
     main_name = main["method"].iloc[0]
-    var, var_99, es = sql("SELECT var_95/1e5, var_99/1e5, es_975/1e5 FROM daily_var WHERE is_main ORDER BY as_of DESC LIMIT 1")[0]
-    value, prices_as_of = sql("SELECT sum(value)/1e7, max(as_of) FROM portfolio_position")[0]
+    var, var_99, es, prices_as_of = sql("SELECT var_95/1e5, var_99/1e5, es_975/1e5, as_of FROM daily_var WHERE is_main ORDER BY as_of DESC LIMIT 1")[0]
+    value = sql("SELECT sum(value)/1e7 FROM portfolio_position")[0][0]
     out = [
         # Risk summary
         ("risk", ask("", "VaR 95%", "VaR 99%", "ES 97.5%", "VaR 95% of the portfolio", "Part of VaR", "Part of ES", "VaR alone", "Portfolio value", "Prices as of"),
          [(var, var_99, es, var / (value * 100), var, es, None, value, prices_as_of)], 0),
-        ("risk by year", ask(YEAR, "VaR 95%", "VaR 99%", "ES 97.5%"), sql("""SELECT DISTINCT ON (extract(year FROM as_of)) extract(year FROM as_of)::int,
-             var_95/1e5, var_99/1e5, es_975/1e5 FROM daily_var WHERE is_main ORDER BY extract(year FROM as_of), as_of DESC"""), 1),
+        ("risk by year", ask(YEAR, "VaR 95%", "VaR 99%", "ES 97.5%", "Prices as of"), sql("""SELECT DISTINCT ON (extract(year FROM as_of)) extract(year FROM as_of)::int,
+             var_95/1e5, var_99/1e5, es_975/1e5, as_of FROM daily_var WHERE is_main ORDER BY extract(year FROM as_of), as_of DESC"""), 1),
         ("risk by day", ask(DAY, "VaR 95%"), sql("SELECT as_of, var_95/1e5 FROM daily_var WHERE is_main"), 1),
         ("risk, other method", ask("", "VaR 95%", where=f'{METHOD} = "GARCH, filtered"'), [(var,)], 0),
         ("parts of the VaR", ask(HOLDING, "Part of VaR", "Part of ES", "VaR alone", "Portfolio value"),

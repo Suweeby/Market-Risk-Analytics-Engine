@@ -21,4 +21,4 @@ RUN useradd --create-home riskdesk
 USER riskdesk
 
 # What runs when no other command is given: the tests.
-CMD ["python", "-m", "pytest", "-p", "no:cacheprovider"]
+CMD ["python", "-m", "pytest", "tests", "-p", "no:cacheprovider"]

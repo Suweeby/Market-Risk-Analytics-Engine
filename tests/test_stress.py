@@ -683,6 +683,19 @@ def stress_verdicts(cursor) -> dict[int, tuple[int, str]]:
     return {row[0]: (row[3], row[4]) for row in cursor.fetchall()}
 
 
+def files_from_the_database(cursor, folder: Path) -> None:
+    """Write NSE's files for IN_DATABASE, with the prices that the test database has."""
+    for day in IN_DATABASE[:2]:
+        cursor.execute("SELECT symbol, before::float, close::float FROM (SELECT symbol, trade_date, close_price AS close, lag(close_price) OVER (PARTITION BY symbol "
+                       "ORDER BY trade_date) AS before FROM fact_eq_daily JOIN dim_instrument USING (instrument_id)) p WHERE trade_date = %s", (day,))
+        cm_file(folder, day, {symbol: prices for symbol, *prices in cursor.fetchall()})
+        cursor.execute("SELECT expiry_date, strike_price::float, settle_price::float, volume FROM fact_fno_daily JOIN dim_instrument USING (instrument_id) "
+                       "WHERE trade_date = %s AND option_type IS DISTINCT FROM 'CE'", (day,))
+        prices = cursor.fetchall()
+        fo_file(folder, day, {end: price for end, strike, price, _ in prices if strike is None},
+                {(end, strike): (price, lots) for end, strike, price, lots in prices if strike})
+
+
 @pytest.fixture
 def saved(full_year, tmp_path):                                                     # noqa: F811
     """full_year with a second share, and options whose prices follow a bell curve. The results are worked out and saved by the real code."""
@@ -715,14 +728,7 @@ def saved(full_year, tmp_path):                                                 
     for day, abc, xyz, gold, future, put in [(FRIDAY, (99, 100), (50, 50), (40, 40), 10_000, 60), (MONDAY, (100, 88), (50, 46), (40, 41), 8_700, 900)]:
         cm_file(tmp_path, day, {"ABC": abc, "XYZ": xyz, "GOLDBEES": gold})
         fo_file(tmp_path, day, {APRIL: future}, {(APRIL, 9_500): (put, 500)})
-    for day in IN_DATABASE[:2]:
-        cursor.execute("SELECT symbol, before::float, close::float FROM (SELECT symbol, trade_date, close_price AS close, lag(close_price) OVER (PARTITION BY symbol "
-                       "ORDER BY trade_date) AS before FROM fact_eq_daily JOIN dim_instrument USING (instrument_id)) p WHERE trade_date = %s", (day,))
-        cm_file(tmp_path, day, {symbol: prices for symbol, *prices in cursor.fetchall()})
-        cursor.execute("SELECT expiry_date, strike_price::float, settle_price::float FROM fact_fno_daily JOIN dim_instrument USING (instrument_id) "
-                       "WHERE trade_date = %s AND option_type IS DISTINCT FROM 'CE'", (day,))
-        prices = cursor.fetchall()
-        fo_file(tmp_path, day, {end: price for end, strike, price in prices if strike is None}, {(end, strike): (price, 500) for end, strike, price in prices if strike})
+    files_from_the_database(cursor, tmp_path)
 
     tables = save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, tmp_path))
     save.replace_tables(cursor, tables)
@@ -766,6 +772,7 @@ DAMAGES = [
     (4, "UPDATE stress_result SET put_estimated = FALSE WHERE test = 'NIFTY falls 20%'"),
     (5, "UPDATE stress_result SET pnl = pnl + 2 WHERE crash_day = '2024-03-05' AND holding = 'NIFTY PUT'"),
     (5, "UPDATE stress_result SET pnl = pnl + 2 WHERE crash_day = '2020-03-23' AND holding = 'NIFTY FUT'"),
+    (5, "UPDATE stress_result SET put_estimated = TRUE WHERE crash_day = '2024-03-05'"),
     (6, "DELETE FROM greek_exposure WHERE holding = 'NIFTY PUT'"),
     (6, "INSERT INTO greek_exposure SELECT 'SOLD', as_of, beta, delta, gamma, vega, theta FROM greek_exposure WHERE holding = 'ABC'"),
     (7, "UPDATE greek_exposure SET beta = beta + 0.0001 WHERE holding = 'GOLDBEES'"),
@@ -827,6 +834,28 @@ def test_a_day_without_a_traded_put_below_ours(saved, tmp_path):
         assert now[greek] == pytest.approx(right[greek], rel=0.1)
     assert now.vega == right.vega                                                   # read from strikes above ours
     assert "FAIL" not in {result for _, result in stress_verdicts(cursor).values()}         # file 19 reads its own price list
+
+
+def test_a_crash_without_a_put_like_ours_is_not_a_mistake(saved, tmp_path):
+    """Then crashes.py takes the least different put and the replay takes the usual one. Both are estimates, and they differ."""
+    cursor, _ = saved
+    cursor.execute("""UPDATE fact_fno_daily SET volume = 0 WHERE trade_date = %s AND instrument_id IN (
+                      SELECT d.instrument_id FROM dim_instrument d JOIN v_similar_put s ON d.expiry_date = s.expiry_date
+                           AND abs(d.strike_price - s.strike_price) <= 500          -- the similar one and its two neighbours
+                      WHERE s.trade_date = %s AND d.option_type = 'PE')""", IN_DATABASE[:2])
+    assert cursor.rowcount == 3
+    files_from_the_database(cursor, tmp_path)
+    save_again(cursor, tmp_path)
+    cursor.execute("""SELECT s.put_estimated, r.is_similar, abs(s.pnl - r.pnl) > 1 FROM stress_result s
+                      JOIN v_position_pnl r ON (r.trade_date, r.holding) = (s.crash_day, s.holding) WHERE r.kind = 'put'""")
+    assert cursor.fetchall() == [(True, False, True)]
+    result = stress_verdicts(cursor)
+    assert (result[5], result[13]) == ((0, "PASS"), (3, "KNOWN"))                   # not hidden: it counts as one more estimate
+    for damage in ("SET pnl = pnl + 2 WHERE holding = 'ABC' AND", "SET put_estimated = FALSE WHERE"):      # the rest is still compared
+        cursor.execute("SAVEPOINT good")
+        cursor.execute(f"UPDATE stress_result {damage} crash_day = '2024-03-05'")
+        assert stress_verdicts(cursor)[5][1] == "FAIL"
+        cursor.execute("ROLLBACK TO good")
 
 
 @pytest.mark.parametrize("damage", ["volume = 99", "close_price = settle_price - 150"], ids=["hardly traded", "not the last trade"])

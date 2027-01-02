@@ -36,7 +36,7 @@ held     AS MATERIALIZED (SELECT holding, kind, sector, as_of, exposure::float8 
 stress   AS MATERIALIZED (SELECT * FROM stress_result),
 causes   AS MATERIALIZED (SELECT * FROM pnl_attribution),
 nifty    AS MATERIALIZED (SELECT trade_date, daily_return::float8 AS move FROM v_nifty_future WHERE daily_return IS NOT NULL),
-replayed AS MATERIALIZED (SELECT trade_date, holding, daily_move::float8 AS move, pnl::float8 AS pnl FROM v_position_pnl),
+replayed AS MATERIALIZED (SELECT trade_date, holding, daily_move::float8 AS move, pnl::float8 AS pnl, is_similar FROM v_position_pnl),
 
 -- ---------- beta, and how far NIFTY falls when one sector falls ----------
 betas AS MATERIALIZED (
@@ -125,8 +125,12 @@ tests AS (
             WHERE r.as_of IS DISTINCT FROM (SELECT max(as_of) FROM held))                                    AS old_portfolio,
            (SELECT count(*) FROM shocks_again a JOIN stress s USING (test, holding)
             WHERE abs(s.pnl - a.pnl) > 1 OR abs(s.nifty_move - a.move) > 0.0000001 OR s.put_estimated <> a.off_list) AS other_shock,
+           -- Without a put like ours, crashes.py and the replay each use another put, so only then the put's rupees may differ.
+           -- But they must agree that there was none. Check 13 counts these days.
            (SELECT count(*) FROM stress s JOIN held h USING (holding) LEFT JOIN replayed r ON (r.trade_date, r.holding) = (s.crash_day, s.holding)
-            WHERE s.crash_day IS NOT NULL AND (abs(s.pnl - r.pnl) > 1 OR h.kind = 'future' AND abs(s.pnl - h.exposure * s.nifty_move) > 1)) AS other_crash,
+            WHERE s.crash_day IS NOT NULL AND (abs(s.pnl - r.pnl) > 1 AND NOT (h.kind = 'put' AND s.put_estimated)
+               OR h.kind = 'put' AND s.put_estimated = r.is_similar
+               OR h.kind = 'future' AND abs(s.pnl - h.exposure * s.nifty_move) > 1))                         AS other_crash,
            (SELECT count(DISTINCT test) FROM stress WHERE put_estimated)                                     AS estimates
 ),
 

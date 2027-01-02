@@ -224,6 +224,13 @@ def test_what_the_programs_save_in_docker_ends_up_on_this_computer():
     assert {dl.RAW_DIR.parts[0], write.MEMO_FILE.parts[0]} <= shared
 
 
+@pytest.mark.parametrize("name", ["{sector}", "{top}"])
+def test_what_is_picked_by_risk_is_not_called_the_largest(name):
+    """RELIANCE adds the most to the VaR, but more money is in HDFCBANK and in gold."""
+    words = next(line for line in write.TEMPLATE.read_text(encoding="utf-8").splitlines() if name in line)
+    assert "risk" in words and "largest" not in words
+
+
 def test_numbers_that_fit_the_words_are_accepted():
     write.check_words(GOOD)
 

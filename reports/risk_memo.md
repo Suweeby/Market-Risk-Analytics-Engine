@@ -15,7 +15,7 @@ Once NIFTY is below the strike, today's hedges win back only 62% of every furthe
 - **On a bad day:** more than ₹9.3 lakh on 1 day in 20 (95% VaR), and ₹14.4 lakh on 1 day in 100 (99% VaR).
 - **In a crash:** ₹64.1 lakh if 23 March 2020 (Covid lockdown) came back, 6.9 times the 95% VaR.
 - **The main cause is the market itself.** NIFTY explains 88% of the daily ups and downs, so hedge NIFTY.
-- **Banks are the largest sector** (₹3.2 lakh of the 95% VaR). RELIANCE is the largest holding (₹1.4 lakh).
+- **By sector, Banks add the most risk** (₹3.2 lakh of the 95% VaR). By holding, RELIANCE does (₹1.4 lakh).
 - **Gold has no hedge.** A 10% fall costs ₹10 lakh.
 
 ## Can we trust the VaR?

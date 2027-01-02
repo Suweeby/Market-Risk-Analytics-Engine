@@ -15,7 +15,7 @@ Once NIFTY is below the strike, today's hedges win back only {covered_now:.0%} o
 - **On a bad day:** more than ₹{var_95:.1f} lakh on 1 day in 20 (95% VaR), and ₹{var_99:.1f} lakh on 1 day in 100 (99% VaR).
 - **In a crash:** ₹{crash:.1f} lakh if {crash_day} came back, {crash_times:.1f} times the 95% VaR.
 - **The main cause is the market itself.** NIFTY explains {nifty_share:.0%} of the daily ups and downs, so hedge NIFTY.
-- **{sector} are the largest sector** (₹{sector_part:.1f} lakh of the 95% VaR). {top} is the largest holding (₹{top_part:.1f} lakh).
+- **By sector, {sector} add the most risk** (₹{sector_part:.1f} lakh of the 95% VaR). By holding, {top} does (₹{top_part:.1f} lakh).
 - **Gold has no hedge.** A 10% fall costs ₹{gold:.0f} lakh.
 
 ## Can we trust the VaR?

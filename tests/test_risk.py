@@ -3,16 +3,20 @@
 Run from the project root:  python -m pytest tests/test_risk.py
 """
 import re
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from src.ingest import actions
 from src.risk import daily_var, drivers, history, portfolio, var, volatility
 from src.risk.portfolio import Position, Quote, Target
+from test_actions import HEADER, write_report
 from test_analytics import break_view, create_views
 
 
@@ -225,6 +229,40 @@ def test_prices_come_from_the_newest_day_and_saving_twice_changes_nothing(cursor
     assert portfolio.replace_table(cursor, positions) == portfolio.replace_table(cursor, positions) == 5
     cursor.execute("SELECT sum(value), count(*) FILTER (WHERE instrument_id IS NULL) FROM portfolio_position")
     assert cursor.fetchone() == (portfolio.CAPITAL, 1)
+
+
+def test_the_portfolio_is_not_saved_before_the_newest_splits_and_bonuses(cursor, monkeypatch, tmp_path, capsys):
+    """A 1:1 bonus that is missing looks like a 50% crash in every number that follows."""
+    for name in ("05_security_links.sql", "07_adjusted_prices.sql", "12_portfolio.sql"):
+        create_views(cursor, name)
+    cursor.execute("INSERT INTO dim_instrument (symbol, instrument_type, isin) VALUES ('ABC', 'EQ', 'INE222A01011') RETURNING instrument_id")
+    instrument_id = cursor.fetchone()[0]                        # one is enough: this test is not about prices
+    quotes = {name: quote._replace(instrument_id=instrument_id) for name, quote in QUOTES.items()}
+    connection = SimpleNamespace(cursor=lambda: nullcontext(cursor), commit=lambda: None, close=lambda: None)
+    monkeypatch.setattr(portfolio, "get_engine", lambda: SimpleNamespace(raw_connection=lambda: connection))
+    monkeypatch.setattr(portfolio, "read_plan", lambda: PLAN)
+    monkeypatch.setattr(portfolio, "read_quotes", lambda cursor, plan: (date(2025, 1, 7), quotes))
+    monkeypatch.setattr("sys.argv", ["portfolio", "--load"])
+    monkeypatch.chdir(tmp_path)                                 # data/raw/pr is looked up from here
+
+    def saved_rows() -> int:
+        cursor.execute("SELECT count(*) FROM portfolio_position")
+        return cursor.fetchone()[0]
+
+    reports = tmp_path / "data" / "raw" / "pr"
+    write_report(reports, date(2025, 1, 6), HEADER, "EQ,ABC,A Name,,,,07/01/2025,,,BONUS 1:1")
+    with pytest.raises(SystemExit, match="2025-01-06.*2025-01-07.*download_actions"):       # Tuesday's prices, Monday's report
+        portfolio.main()
+    assert saved_rows() == 0
+
+    write_report(reports, date(2025, 1, 7), HEADER)                                         # an empty list, as on 10 Jan 2022
+    with pytest.raises(SystemExit, match="ABC 2025-01-07.*actions --load"):                 # downloaded, but not in the table
+        portfolio.main()
+    assert saved_rows() == 0
+
+    actions.replace_table(cursor, actions.read_all())
+    portfolio.main()
+    assert saved_rows() == len(PLAN) + 1                                                    # and the cash
 
 
 # ---------- 13_portfolio_pnl.sql and src/risk/history.py ----------

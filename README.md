@@ -24,14 +24,29 @@ which holdings cause that risk and which common forces move them.
 **The main number is filtered historical VaR with EWMA.** `python -m src.risk.daily_var --load` saves it for every day since
 December 2022, with the other methods beside it, each worked out from the days before it only.
 
-After loading new prices, run these in order:
+After every trading day, run these in order:
 
 ```powershell
+# 1. New prices, and the splits and bonuses that belong to them
+python -m src.ingest.download           # only the days that are not on your computer yet
+python -m src.ingest.load
+python -m src.ingest.download_actions
+python -m src.ingest.actions --load
+psql -U riskdesk_user -d riskdesk -h localhost -f sql/03_validation.sql           # no check may say FAIL
+psql -U riskdesk_user -d riskdesk -h localhost -f sql/10_analytics_checks.sql     # the same (about 2 minutes)
+
+# 2. The portfolio and its risk
 python -m src.risk.portfolio --load     # buy the portfolio again at the newest prices
 python -m src.risk.daily_var --load     # work out its VaR, and which holdings cause it (about a minute)
 python -m src.backtest.report --load    # test that VaR against what happened next
 python -m src.stress.save --load        # stress tests, Greeks, and why each day was a gain or a loss
+psql -U riskdesk_user -d riskdesk -h localhost -f sql/15_risk_checks.sql          # no check may say FAIL
+psql -U riskdesk_user -d riskdesk -h localhost -f sql/17_backtest_checks.sql      # the same
+psql -U riskdesk_user -d riskdesk -h localhost -f sql/19_stress_checks.sql        # the same
 ```
+
+A split or bonus that is missing in the database looks like a crash: a 1:1 bonus halves the price. So `portfolio --load` compares the saved ones
+with NSE's reports first, and stops when a report is missing or not loaded.
 
 Then open the dashboard and click **Home → Refresh**, and write the memo again with `python -m src.memo.write`.
 

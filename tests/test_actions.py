@@ -3,8 +3,10 @@
 Run from the project root:  python -m pytest tests/test_actions.py
 """
 import csv
+import re
 import zipfile
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -200,3 +202,14 @@ def test_a_short_download_only_uses_the_fixes_of_its_own_days(tmp_path):
     write_report(tmp_path / "pr", FRIDAY, HEADER, "EQ,RELIANCE,Reliance,,,,28/10/2024,,,BONUS 1:1")
     write_report(tmp_path / "pr", TUESDAY, HEADER, "EQ,TCS,Tata,,,,30/10/2024,,,DIV - RS 5 PER SH")
     assert [(a.symbol, a.ex_date) for a in actions.read_all(tmp_path)] == [("RELIANCE", MONDAY)]
+
+
+@pytest.mark.skipif(not Path("README.md").exists(), reason="the README is not in the Docker image")
+def test_the_readme_refreshes_splits_and_bonuses_before_the_portfolio():
+    after_new_prices = Path("README.md").read_text(encoding="utf-8").split("After every trading day")[1].split("```")[1]
+    steps = re.findall(r"^(?:python -m \S+(?: --load)?|psql .*?-f \S+)", after_new_prices, flags=re.MULTILINE)
+    assert [step.split()[-1] if step.startswith("psql") else step.removeprefix("python -m src.") for step in steps] == [
+        "ingest.download", "ingest.load", "ingest.download_actions", "ingest.actions --load",
+        "sql/03_validation.sql", "sql/10_analytics_checks.sql",
+        "risk.portfolio --load", "risk.daily_var --load", "backtest.report --load", "stress.save --load",
+        "sql/15_risk_checks.sql", "sql/17_backtest_checks.sql", "sql/19_stress_checks.sql"]

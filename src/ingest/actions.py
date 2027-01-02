@@ -145,7 +145,7 @@ def confirmed(reports: dict[date, list]) -> list[tuple[str, date, str]]:
     for action, last in last_listed.items():
         ex_date = action[1]
         earlier = bisect_left(days, ex_date)
-        if ex_date <= days[-1] and (earlier == 0 or last >= days[earlier - 1]):
+        if ex_date <= max(reports) and (earlier == 0 or last >= days[earlier - 1]):
             kept.append(action)
     return kept
 
@@ -228,9 +228,14 @@ def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
     return sorted(found.values())
 
 
+def report_files(raw_dir: Path = RAW_DIR) -> dict[date, Path]:
+    """The downloaded report of each trading day."""
+    return {datetime.strptime(path.stem, "PR%d%m%y").date(): path for path in (raw_dir / "pr").glob("PR*.zip")}
+
+
 def read_all(raw_dir: Path = RAW_DIR) -> list[Action]:
     """Every action in the downloaded reports, with the fixes applied."""
-    paths = {datetime.strptime(path.stem, "PR%d%m%y").date(): path for path in (raw_dir / "pr").glob("PR*.zip")}
+    paths = report_files(raw_dir)
     reports = {day: read_report(path) for day, path in paths.items()}
     if not reports:
         raise SystemExit("No reports found. Run  python -m src.ingest.download_actions  first.")
@@ -249,6 +254,22 @@ def replace_table(cursor, actions: list[Action]) -> int:
     execute_values(cursor, "INSERT INTO corporate_action (symbol, ex_date, kind, factor, source) VALUES %s", actions)
     cursor.execute("SELECT count(*) FROM corporate_action")
     return cursor.fetchone()[0]
+
+
+def check_up_to_date(cursor, newest_prices: date, raw_dir: Path = RAW_DIR) -> None:
+    """Stop if a split or bonus may be missing in the database. It would look like a crash in every past day's profit."""
+    newest_report = max(report_files(raw_dir), default=None)
+    if newest_report is None or newest_report < newest_prices:
+        raise SystemExit(f"The newest report with splits and bonuses is of {newest_report or 'no day'}, but the prices go up to {newest_prices}. "
+                         "Run  python -m src.ingest.download_actions  and then  python -m src.ingest.actions --load  first.")
+
+    cursor.execute("SELECT symbol, ex_date, kind, factor::float FROM corporate_action")
+    saved = {row[:3]: row[3] for row in cursor.fetchall()}
+    listed = {action[:3]: action.factor and round(action.factor, 10) for action in read_all(raw_dir)}       # the table keeps 10 decimals
+    if wrong := sorted(key for key in saved.keys() | listed.keys() if key not in saved or key not in listed or saved[key] != listed[key]):
+        examples = ", ".join(f"{symbol} {ex_date} ({kind})" for symbol, ex_date, kind in wrong[:3])
+        raise SystemExit(f"{len(wrong)} corporate actions in the database differ from NSE's reports, for example {examples}. "
+                         "Run  python -m src.ingest.actions --load  first.")
 
 
 def main() -> None:

@@ -9,6 +9,9 @@ The portfolio is bought afresh at the newest prices in the database every time, 
 it is always worth Rs 10 crore on the day of the report.
 sql/12_portfolio.sql explains the difference between value and exposure.
 
+Every later step replays this portfolio over the past, so --load first checks that the
+newest splits and bonuses are in the database (about 25 seconds).
+
 Run from the project root:
     python -m src.risk.portfolio            (show the positions, changes nothing)
     python -m src.risk.portfolio --load     (replace the table portfolio_position)
@@ -24,6 +27,7 @@ from typing import NamedTuple
 from psycopg2.extras import execute_values
 
 from src.db import get_engine
+from src.ingest.actions import check_up_to_date
 
 PLAN_FILE = Path(__file__).with_name("portfolio.csv")
 CAPITAL = Decimal(100_000_000)      # Rs 10 crore
@@ -174,9 +178,11 @@ def main() -> None:
             if not args.load:
                 print("\nNothing was saved. Add --load to put them in the database.")
                 return
+            print("\nChecking that the newest splits and bonuses are in the database ...", flush=True)
+            check_up_to_date(cursor, as_of)
             saved = replace_table(cursor, positions)
         connection.commit()
-        print(f"\nSaved {saved} rows in portfolio_position.")
+        print(f"Saved {saved} rows in portfolio_position.")
     finally:
         connection.close()
 

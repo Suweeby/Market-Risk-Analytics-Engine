@@ -2,6 +2,7 @@
 
 Files are saved unchanged in data/raw/cm/ and data/raw/fo/. Files already on
 disk are skipped, so it is safe to stop (Ctrl+C) and run the same command again.
+It stops by itself when NSE has no files for 3 weekdays in a row: that is probably not a holiday.
 
 Run from the project root:
     python -m src.ingest.download --start 2024-07-01 --end 2024-07-31
@@ -35,10 +36,12 @@ PAUSE_SECONDS = 1.0
 MAX_RETRIES = 3
 MAX_FAILURES_IN_A_ROW = 5
 SETTLED_AFTER_DAYS = 7              # a file still absent a week later isn't just late
+TOO_MANY_CLOSED = 3                 # weekdays in a row. From Dec 2021 to Dec 2026 NSE never closed for more than 2
 
 WEEKEND = "weekend"
 HOLIDAY = "both segments missing on a weekday (probably a holiday)"
 GAP = "GAP: the other segment has a file for this date"
+NOT_A_HOLIDAY = f"FAILED: no files for {TOO_MANY_CLOSED} weekdays in a row, probably not a holiday"
 LOG_COLUMNS = ["trade_date", "segment", "reason", "checked_on"]
 
 
@@ -152,8 +155,11 @@ def save(content: bytes, path: Path) -> None:
 
 def download_range(start: date, end: date, raw_dir: Path = RAW_DIR,
                    session: requests.Session | None = None,
-                   pause: float = PAUSE_SECONDS) -> dict:
-    """Download every missing file from start to end. Returns the counts."""
+                   pause: float = PAUSE_SECONDS, force: bool = False) -> dict:
+    """Download every missing file from start to end. Returns the counts.
+
+    force: believe that NSE was closed, however many weekdays in a row have no files.
+    """
     if session is None:
         session = requests.Session()
         session.headers.update(HEADERS)
@@ -161,10 +167,12 @@ def download_range(start: date, end: date, raw_dir: Path = RAW_DIR,
     log = read_log(log_path)
     counts = {"downloaded": 0, "already on disk": 0, "no file": 0, "failed": 0}
     failures_in_a_row = 0
+    closed = []                     # weekdays in a row without files
 
     try:
         for day in date_range(start, end):
             absent = []
+            settled = all(is_settled(log.get((day.isoformat(), segment))) for segment in SEGMENTS)
             for segment in SEGMENTS:
                 key = (day.isoformat(), segment)
                 path = local_path(day, segment, raw_dir)
@@ -210,6 +218,20 @@ def download_range(start: date, end: date, raw_dir: Path = RAW_DIR,
                     log[key] = _log_row(day, segment, reason)
                 if reason == GAP:
                     print(f"{day} {segment}  {GAP}", flush=True)
+
+            if any(local_path(day, segment, raw_dir).exists() for segment in SEGMENTS):
+                closed = []
+            elif len(absent) == len(SEGMENTS) and day.weekday() < 5:
+                closed.append(day)
+                if len(closed) >= TOO_MANY_CLOSED and not settled and not force:
+                    # Not written down as holidays, or nobody would ask for these days again.
+                    for key in [(d.isoformat(), segment) for d in closed for segment in SEGMENTS]:
+                        log[key]["reason"] = NOT_A_HOLIDAY
+                    raise SystemExit(
+                        f"Stopped: NSE has no files for {len(closed)} weekdays in a row, {closed[0]} to {closed[-1]}. "
+                        "That is probably not a holiday. The newest file may only be late: try again later. Or NSE changed "
+                        "the web address of its files: then build_url in this program needs the new one. "
+                        "If NSE really was closed, run the same command again with  --force .")
     finally:
         write_log(log_path, log)    # runs even after Ctrl+C
     return counts
@@ -227,13 +249,15 @@ def main() -> None:
     parser.add_argument("--end", type=date.fromisoformat,
                         default=date.today() - timedelta(days=1),
                         help="last date, YYYY-MM-DD (default yesterday)")
+    parser.add_argument("--force", action="store_true",
+                        help=f"go on although NSE has no files for {TOO_MANY_CLOSED} weekdays in a row: it really was closed")
     args = parser.parse_args()
     if args.start > args.end:
         parser.error("--start must not be after --end")
 
     began = time.perf_counter()
     try:
-        counts = download_range(args.start, args.end)
+        counts = download_range(args.start, args.end, force=args.force)
     except KeyboardInterrupt:
         raise SystemExit("\nStopped by you. Run the same command again to continue.")
     minutes = (time.perf_counter() - began) / 60

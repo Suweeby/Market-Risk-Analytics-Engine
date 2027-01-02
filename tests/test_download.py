@@ -152,3 +152,59 @@ def test_stops_after_repeated_refusals_but_keeps_the_log(tmp_path):
     log = dl.read_log(tmp_path / "missing_dates.csv")
     assert len(log) == dl.MAX_FAILURES_IN_A_ROW
     assert all(row["reason"] == "FAILED: HTTP 403" for row in log.values())
+
+
+# ---------- weekdays without files: a holiday, or did NSE change its web address? ----------
+
+def closed_on(*days):
+    """NSE without files on these days of February 2025 (7 = a Friday)."""
+    return FakeSession(lambda url: FakeResponse(404) if any(f"_202502{day:02}_" in url for day in days) else FakeResponse(200, make_zip()))
+
+
+@pytest.mark.parametrize("closed, last_asked", [
+    ([8, 9, 10, 11, 12, 13, 14], 12),               # Monday to Wednesday are enough
+    ([6, 7, 8, 9, 10, 11, 12], 10),                 # a weekend in between doesn't start the count again
+])
+def test_three_weekdays_without_files_are_not_holidays(tmp_path, closed, last_asked):
+    start, end = date(2025, 2, 5), date(2025, 2, 14)
+    session = closed_on(*closed)
+    with pytest.raises(SystemExit, match=f"3 weekdays in a row.*2025-02-{last_asked}.*--force"):
+        dl.download_range(start, end, tmp_path, session)
+    assert f"_202502{last_asked}_" in session.urls[-1]                          # it stopped there
+
+    counts = dl.download_range(start, end, tmp_path, closed_on(8, 9))           # the address is repaired: every day is asked for again
+    assert (counts["already on disk"] + counts["downloaded"], counts["no file"]) == (8 * 2, 2 * 2)
+
+
+def test_days_from_an_earlier_run_count_too(tmp_path):
+    closed = closed_on(8, 9, 10, 11, 12, 13, 14)
+    dl.download_range(date(2025, 2, 7), date(2025, 2, 11), tmp_path, closed)    # ends after two weekdays: could be holidays
+    with pytest.raises(SystemExit, match="2025-02-10 to 2025-02-12"):
+        dl.download_range(date(2025, 2, 7), date(2025, 2, 14), tmp_path, closed)
+    counts = dl.download_range(date(2025, 2, 7), date(2025, 2, 14), tmp_path, closed_on(8, 9))
+    assert counts["downloaded"] == 5 * 2                                        # Monday and Tuesday are asked for again as well
+
+
+def test_two_weekdays_without_files_are_holidays(tmp_path):
+    """The longest real case so far: Thursday 14 and Friday 15 April 2022."""
+    counts = dl.download_range(date(2025, 2, 5), date(2025, 2, 11), tmp_path, closed_on(6, 7, 8, 9))
+    assert (counts["downloaded"], counts["no file"]) == (3 * 2, 4 * 2)
+    assert dl.read_log(tmp_path / "missing_dates.csv")[("2025-02-07", "CM")]["reason"] == dl.HOLIDAY
+
+
+def test_a_long_closure_can_be_accepted_once(tmp_path):
+    start, end, closed = date(2025, 2, 5), date(2025, 2, 14), [8, 9, 10, 11, 12]
+    counts = dl.download_range(start, end, tmp_path, closed_on(*closed), force=True)
+    assert (counts["downloaded"], counts["no file"]) == (5 * 2, 5 * 2)
+    again = closed_on(*closed)
+    dl.download_range(start, end, tmp_path, again)                              # no --force needed any more
+    assert again.urls == []
+
+
+def test_the_command_passes_force_on(monkeypatch):
+    asked = []
+    monkeypatch.setattr(dl, "download_range", lambda start, end, force: asked.append(force) or {})
+    for options in ([], ["--force"]):
+        monkeypatch.setattr("sys.argv", ["download", *options])
+        dl.main()
+    assert asked == [False, True]

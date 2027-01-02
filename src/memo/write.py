@@ -66,8 +66,10 @@ def read_facts(cursor) -> dict:
     more_puts = next(plan for plan in hedges.PLANS if plan.name == "Twice the put")
     tests = results.tests @ hedges.sizes(more_puts, results.kind) / LAKH
     worst = (results.tests.loc[results.crashes].sum(axis=1)).idxmin()          # '2020-03-23 Covid lockdown'
-    strike, put_end, volume = one("""SELECT d.strike_price::float, d.expiry_date, f.volume FROM portfolio_position p JOIN dim_instrument d USING (instrument_id)
-                                     JOIN fact_fno_daily f ON f.instrument_id = p.instrument_id AND f.trade_date = p.as_of WHERE p.kind = 'put'""")
+    strike, strike_share, put_end, volume = one("""
+        SELECT d.strike_price::float, (d.strike_price * p.quantity / p.exposure)::float, d.expiry_date, f.volume
+        FROM portfolio_position p JOIN dim_instrument d USING (instrument_id)
+        JOIN fact_fno_daily f ON f.instrument_id = p.instrument_id AND f.trade_date = p.as_of WHERE p.kind = 'put'""")
     sector, sector_part = one("""SELECT p.sector, sum(v.part_var_95)::float FROM var_driver v JOIN portfolio_position p USING (holding)
                                  WHERE p.kind = 'share' GROUP BY p.sector ORDER BY 2 DESC LIMIT 1""")
     top, top_part = one("SELECT holding, part_var_95::float FROM var_driver ORDER BY part_var_95 DESC LIMIT 1")
@@ -75,9 +77,10 @@ def read_facts(cursor) -> dict:
     money = one("SELECT sum(value)::float FROM portfolio_position")[0]
     return {
         "as_of": long_date(results.as_of), "money": money / CRORE, "cash": one("SELECT value::float FROM portfolio_position WHERE kind = 'cash'")[0] / LAKH,
+        "shares": int((results.kind == "share").sum()),
         "future_lots": results.lots["future"], "future_lots_twice": 2 * results.lots["future"], "put_lots": results.lots["put"],
         "extra_lots": results.lots["put"], "new_lots": 2 * results.lots["put"],
-        "strike": strike, "put_end": long_date(put_end), "volume": volume, "put_cost": results.put_price / LAKH,
+        "strike": strike, "strike_share": strike_share, "put_end": long_date(put_end), "volume": volume, "put_cost": results.put_price / LAKH,
         "put_days": (put_end - results.as_of).days,
         "future_end": long_date(one("SELECT d.expiry_date FROM portfolio_position p JOIN dim_instrument d USING (instrument_id) WHERE p.kind = 'future'")[0]),
         "covered_now": hedges.covered(results, hedges.Plan("", 1, 1)), "covered_new": hedges.covered(results, more_puts),
@@ -100,12 +103,16 @@ def read_facts(cursor) -> dict:
 
 
 def choices(results: hedges.Results, table) -> str:
-    """Return the rows of the memo's table, the recommended one in bold."""
+    """Return the rows of the memo's table, the recommended one in bold. A loss below 0 is called a gain."""
+    def loss(amount: float) -> str:
+        amount = round(float(amount), 1) + 0.0          # + 0.0 turns -0.0 into 0.0
+        return f"{amount:.1f}" if amount >= 0 else f"gain {-amount:.1f}"
+
     names = {"No hedges": "None", "Now": "Today"}
     rows = []
     for plan in hedges.PLANS:
         label = f"{names.get(plan.name, plan.name)} ({plan.future * results.lots['future']:.0f}, {plan.put * results.lots['put']:.0f})"
-        cells = [label] + [f"{table.loc[plan.name, column]:.1f}" for column in ("95% VaR", "worst crash", "NIFTY -10%", "NIFTY -20%", "NIFTY +5%")]
+        cells = [label, *(loss(table.loc[plan.name, column]) for column in ("95% VaR", "worst crash", "NIFTY -10%", "NIFTY -20%")), f"{table.loc[plan.name, 'NIFTY +5%']:.1f}"]
         mark = "**" if plan.name == "Twice the put" else ""
         rows.append("| " + " | ".join(f"{mark}{cell}{mark}" for cell in cells) + " |")
     return "\n".join(rows)
@@ -125,6 +132,9 @@ def check_words(facts: dict) -> None:
         "more futures leave a larger loss after a 20% fall": facts["future_20"] > facts["new_20"],
         "more futures leave less of a rise": facts["future_rise"] < facts["new_rise"],
         "no put like ours traded before the worst crash": not facts["crash_put_is_ours"],
+        "NIFTY is the main cause of the ups and downs": facts["nifty_share"] > 0.5,
+        "a 5% fall ends near the strike": abs(facts["strike_share"] - 0.95) < 0.02,
+        "the new puts are easy to get": facts["extra_lots"] <= 0.1 * facts["volume"],           # at most a tenth of what traded that day
         "the deposit for more futures is below our cash": facts["deposit_high"] < facts["cash"],
     }
     if wrong := [claim for claim, is_true in claims.items() if not is_true]:

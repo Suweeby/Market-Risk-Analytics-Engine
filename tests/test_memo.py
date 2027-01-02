@@ -175,7 +175,8 @@ def test_a_var_of_another_portfolio_is_refused(saved):
 # ---------- the memo ----------
 
 GOOD = {"number_95": "pass", "grouping_95": "pass", "light": "yellow", "covered_now": 0.62, "covered_new": 1.03, "new_10": 34.2, "new_15": 34.8, "new_20": 33.8,
-        "now_20": 80.7, "new_var": 8.8, "future_var": 7.3, "future_20": 47.8, "new_rise": 30.9, "future_rise": 23.2, "deposit_high": 39.5, "cash": 49.7, "crash_put_is_ours": False}
+        "now_20": 80.7, "new_var": 8.8, "future_var": 7.3, "future_20": 47.8, "new_rise": 30.9, "future_rise": 23.2, "deposit_high": 39.5, "cash": 49.7, "crash_put_is_ours": False,
+        "nifty_share": 0.88, "extra_lots": 20, "volume": 26_799, "strike_share": 0.948}
 
 
 @pytest.fixture
@@ -205,6 +206,7 @@ def test_the_memo_is_filled_from_the_saved_tables(ready, monkeypatch):
     text = write.fill(facts)
     assert "{" not in text and "nan" not in text
     assert "27 October 2025" in text and "26,799" in text
+    assert "crore: 1 NIFTY shares, gold" in text                        # counted, not typed
 
 
 def test_the_memo_is_saved_even_when_its_folder_is_missing(tmp_path, monkeypatch):
@@ -231,6 +233,13 @@ def test_what_is_picked_by_risk_is_not_called_the_largest(name):
     assert "risk" in words and "largest" not in words
 
 
+def test_a_gain_in_a_column_of_losses_is_called_a_gain(results):
+    """With both hedges doubled, a 20% fall of NIFTY earns 200 here: 640 + 1,200 from the hedges, 1,640 lost on the rest."""
+    rows = write.choices(results, hedges.compare(results, hedges.PLANS)).splitlines()
+    assert rows[1].endswith("| 330.0 | 510.0 | 720.0 | 305.0 |")
+    assert rows[4].split(" | ")[4] == "gain 200.0"
+
+
 def test_numbers_that_fit_the_words_are_accepted():
     write.check_words(GOOD)
 
@@ -238,6 +247,7 @@ def test_numbers_that_fit_the_words_are_accepted():
 @pytest.mark.parametrize("change", [
     {"number_95": "too low"}, {"grouping_95": "grouped"}, {"light": "green"}, {"covered_now": 0.97}, {"covered_new": 0.8}, {"new_20": 45}, {"now_20": 40},
     {"future_var": 9}, {"future_20": 30}, {"future_rise": 31}, {"deposit_high": 60}, {"crash_put_is_ours": True},
+    {"nifty_share": 0.3}, {"volume": 150}, {"strike_share": 0.9},
 ])
 def test_numbers_that_contradict_the_words_are_refused(change):
     with pytest.raises(SystemExit, match="template.md"):

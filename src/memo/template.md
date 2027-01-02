@@ -2,7 +2,7 @@
 
 **To:** Head of trading  **Prices of:** {as_of}
 
-*Simulated portfolio of ₹{money:.0f} crore: 15 NIFTY shares, gold and cash, {future_lots} lots of the NIFTY future sold, {put_lots} lots of a NIFTY put bought. Educational project, not investment advice. ₹1 lakh = ₹100,000.*
+*Simulated portfolio of ₹{money:.0f} crore: {shares} NIFTY shares, gold and cash, {future_lots} lots of the NIFTY future sold, {put_lots} lots of a NIFTY put bought. Educational project, not investment advice. ₹1 lakh = ₹100,000.*
 
 ## Recommendation
 

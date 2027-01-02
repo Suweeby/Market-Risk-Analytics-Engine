@@ -6,7 +6,8 @@ split from Rs 10 to Rs 2. sql/07_adjusted_prices.sql uses the factors.
   split, bonus   the ratio NSE published. A consolidation is a split in reverse: ten
                  shares of Re 1 become one of Rs 10, so the factor is 10
   demerger       NSE publishes no ratio, so it is estimated: opening price on the
-                 day (or the first day back) divided by the close before it
+                 day (or the first day back) divided by the close before it. A factor
+                 typed in action_fixes.csv is kept as it is
   rights         stored without a factor: those prices are not adjusted. NSE's list misses
                  some, so the XR (ex-rights) mark in its daily price file counts too
 
@@ -223,7 +224,7 @@ def build_actions(listed: list[tuple[str, date, str]], fixes: list[Action],
         raise ValueError(f"No ratio could be read. Add these to {FIXES_FILE.name}: {unreadable}")
 
     for key, action in found.items():
-        if action.kind == "demerger":
+        if action.kind == "demerger" and action.factor is None:         # a factor from the fixes stays
             others = 1.0
             for kind in ("split", "bonus"):
                 if same_day := found.get((action.symbol, action.ex_date, kind)):

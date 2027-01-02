@@ -189,6 +189,15 @@ def test_a_demerged_share_that_stays_away_uses_its_first_day_back(tmp_path):
     assert found[0].ex_date == MONDAY
 
 
+def test_a_demerger_factor_typed_in_the_fixes_is_not_estimated_again(tmp_path):
+    write_prices(tmp_path, FRIDAY, "LISTED,EQ,990,1000", "MISSED,EQ,100,100", "PLAIN,EQ,100,100")
+    write_prices(tmp_path, MONDAY, "LISTED,EQ,600,630", "MISSED,EQ,50,50", "PLAIN,EQ,70,70")
+    fixes = [Action(name, MONDAY, "demerger", 0.8262, "Fix: x") for name in ("LISTED", "MISSED")]       # MISSED is not in NSE's list
+    found = actions.build_actions([("LISTED", MONDAY, "DEMERGER"), ("PLAIN", MONDAY, "DEMERGER")], fixes, tmp_path)
+    assert {(a.symbol, a.factor, a.source) for a in found} == {
+        ("LISTED", 0.8262, "Fix: x"), ("MISSED", 0.8262, "Fix: x"), ("PLAIN", 0.7, "DEMERGER")}
+
+
 def test_the_real_fixes_file_is_valid():
     fixes = actions.read_fixes()
     assert len({fix[:3] for fix in fixes}) == len(fixes)

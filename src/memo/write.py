@@ -143,6 +143,7 @@ def main() -> None:
     finally:
         connection.close()
     check_words(facts)
+    MEMO_FILE.parent.mkdir(exist_ok=True)
     MEMO_FILE.write_text(fill(facts), encoding="utf-8", newline="\n")
     print(f"Wrote {MEMO_FILE.as_posix()}, with the prices of {facts['as_of']}.")
 

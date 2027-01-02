@@ -278,6 +278,7 @@ docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/19_stress_check
 ```
 
 VaR needs more than 250 days of prices, so one month is too short for it, the backtest, the memo and half of the dashboard.
+With enough prices, `docker compose run --rm app python -m src.memo.write` saves the memo in `reports/` on your computer, over the one that is there.
 The stress tests do run on one month (they fetch a few old files from NSE first), but their betas are rough then.
 
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.

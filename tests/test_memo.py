@@ -6,6 +6,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
@@ -204,6 +205,23 @@ def test_the_memo_is_filled_from_the_saved_tables(ready, monkeypatch):
     text = write.fill(facts)
     assert "{" not in text and "nan" not in text
     assert "27 October 2025" in text and "26,799" in text
+
+
+def test_the_memo_is_saved_even_when_its_folder_is_missing(tmp_path, monkeypatch):
+    memo = tmp_path / "reports" / "risk_memo.md"
+    for name, stand_in in {"get_engine": MagicMock(), "read_facts": lambda cursor: {"as_of": "1 January 2026"}, "check_words": lambda facts: None,
+                           "fill": lambda facts: "the memo", "MEMO_FILE": memo}.items():
+        monkeypatch.setattr(write, name, stand_in)
+    write.main()
+    assert memo.read_text(encoding="utf-8") == "the memo"
+
+
+@pytest.mark.skipif(not Path("docker-compose.yml").exists(), reason="docker-compose.yml is not in the Docker image")
+def test_what_the_programs_save_in_docker_ends_up_on_this_computer():
+    """A folder that isn't shared disappears with the container. And the container's user may not make new folders in /app."""
+    app = Path("docker-compose.yml").read_text(encoding="utf-8").split("\n  app:")[1]
+    shared = set(re.findall(r"- \./(\S+):/app/\1\s", app))
+    assert {dl.RAW_DIR.parts[0], write.MEMO_FILE.parts[0]} <= shared
 
 
 def test_numbers_that_fit_the_words_are_accepted():

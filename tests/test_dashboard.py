@@ -97,3 +97,18 @@ def test_differences_expects_empty_answers_to_be_empty():
     assert differences([[None, None]], [], 0) == []
     assert differences([[None, 5.0]], [], 0) == [((), [None, 5.0], None)]
     assert differences([["", 5.0]], [(None, 5.0)], 0) == []          # Power BI's empty text is SQL's NULL
+
+
+@needs_dashboard
+def test_the_readme_steps_work_with_the_docker_database_too():
+    """That database has another admin than an installed Postgres, and another port."""
+    compose = Path("docker-compose.yml").read_text(encoding="utf-8")
+    admin, database = (re.search(rf"POSTGRES_{name}: (\S+)", compose)[1] for name in ("USER", "DB"))
+    port = re.search(r'"127\.0\.0\.1:(\d+):5432"', compose)[1]
+    steps = Path("README.md").read_text(encoding="utf-8").split("## The dashboard")[1].split("\n## ")[0]
+    assert f"`localhost:{port}`" in steps                           # for Power BI
+    assert f"`DB_PORT={port}`" in steps                             # for check_dashboard
+    header = Path("sql/04_reader_role.sql").read_text(encoding="utf-8").split("\\set")[0]
+    login = f"docker compose exec db psql -U {admin} -d {database}"
+    assert f"{login} -f /sql/04_reader_role.sql\n" in header
+    assert f'{login} -c "\\password riskdesk_reader"\n' in header

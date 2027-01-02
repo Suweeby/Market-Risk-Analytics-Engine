@@ -87,18 +87,22 @@ Four Power BI pages, one question each. Every page explains its own terms.
 |---|---|---|
 | [![Backtest page](dashboard/screenshots/backtest.png)](dashboard/screenshots/backtest.png) | [![Stress tests page](dashboard/screenshots/stress.png)](dashboard/screenshots/stress.png) | [![Derivatives page](dashboard/screenshots/derivatives.png)](dashboard/screenshots/derivatives.png) |
 
-To open it yourself, you need Windows, [Power BI Desktop](https://learn.microsoft.com/power-bi/fundamentals/desktop-get-the-desktop) (free) and a filled database:
+To open it yourself, you need Windows, [Power BI Desktop](https://learn.microsoft.com/power-bi/fundamentals/desktop-get-the-desktop) (free) and a filled database.
+The VaR needs more than 250 days of prices. With fewer, the first two pages stay mostly empty.
 
-1. Create the read-only user `riskdesk_reader`. The two commands are at the top of `sql/04_reader_role.sql`.
-2. Open `dashboard/RiskDesk.pbip` and click **Home → Refresh**. Choose **Database** and log in as `riskdesk_reader`.
-
-The report reads the database `riskdesk` on `localhost`. If yours is somewhere else, change it under **File → Options and settings → Data source settings**.
+1. Create the read-only user `riskdesk_reader`. The commands are at the top of `sql/04_reader_role.sql`: two for a Postgres that you installed
+   yourself, and two for the one in Docker.
+2. Open `dashboard/RiskDesk.pbip`. It reads the database `riskdesk` on `localhost`. **With Docker,** change that server to `localhost:5433` first, under
+   **File → Options and settings → Data source settings → Change Source**.
+3. Click **Home → Refresh**. Choose **Database** and log in as `riskdesk_reader`.
 
 It is saved as text files, so the formulas can be read here on GitHub:
 [`_Measures.tmdl`](dashboard/RiskDesk.SemanticModel/definition/tables/_Measures.tmdl). The data itself is not in the repo, so the pages are empty until you refresh.
 The report loads only the saved results, never the 5.5 million price rows.
 
 With the report open, `python -m scripts.check_dashboard` asks it for its numbers and compares them with SQL (31 comparisons, half a minute).
+This check runs on your computer, not in Docker, so it needs Python and the packages in `requirements.txt` there. If your database is in Docker, set
+`DB_PORT=5433` in `.env` for it. The containers don't use that line.
 
 ## The portfolio
 
@@ -273,7 +277,7 @@ docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/15_risk_checks.
 docker compose exec db psql -U riskdesk_user -d riskdesk -f /sql/19_stress_checks.sql
 ```
 
-VaR needs more than 250 days of prices, so one month is too short for it, the backtest and the memo.
+VaR needs more than 250 days of prices, so one month is too short for it, the backtest, the memo and half of the dashboard.
 The stress tests do run on one month (they fetch a few old files from NSE first), but their betas are rough then.
 
 Without dates, the commands cover the full five years. The download pauses between files to be polite to NSE.

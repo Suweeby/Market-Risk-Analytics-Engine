@@ -581,6 +581,14 @@ def test_the_parts_add_up_to_the_main_var_and_es():
     assert list(parts.index) == ["S3", "S2", "S1", "S0"]                # the largest part first
 
 
+def test_own_var_is_the_main_var_of_that_holding_alone():
+    days = random_days(20, 400, 2).rename(columns={"S0": "calmer", "S1": "wilder"})
+    days.loc[370:] *= [0.2, 3]                                          # lately the two went different ways
+    own = drivers.component_table(days)["own VaR"]
+    for holding in days:
+        assert own[holding] == pytest.approx(var.risk_table(days[holding]).loc["EWMA, filtered", "95% VaR"])
+
+
 def test_a_hedge_gets_a_negative_part():
     share = random_days(7, 400, 1)["S0"]
     parts = drivers.component_table(pd.DataFrame({"share": share, "hedge": -0.25 * share}))     # 0.75 of the share is left
@@ -782,6 +790,15 @@ def test_each_kind_of_bad_risk_data_is_caught(full_year, check, damage):
 def test_each_kind_of_wrong_risk_view_is_caught(full_year, check, mistake):
     break_view(full_year, **mistake)
     assert risk_verdicts(full_year)[check][1] == "FAIL"
+
+
+def test_own_vars_rescaled_like_the_whole_portfolio_are_caught(full_year):
+    by_holding = history.daily_table(history.read_history(full_year), "holding")
+    sizes = volatility.ewma_sizes(by_holding.sum(axis=1))
+    for holding, pnl in by_holding.items():
+        wrong = var.historical_var(var.rescale_to_today(pnl, sizes), 0.95)
+        full_year.execute("UPDATE var_driver SET own_var_95 = %s WHERE holding = %s", (round(float(wrong), 2), holding))
+    assert risk_verdicts(full_year)[12][1] == "FAIL"
 
 
 def test_a_short_download_has_no_var_to_check(full_year):

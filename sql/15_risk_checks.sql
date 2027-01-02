@@ -134,11 +134,25 @@ again AS (
 -- Its parts once more. The slope of a holding against the total is the share of the total's moves that it causes.
 parts_again AS (
     SELECT p.holding,
-           -percentile_cont(0.05) WITHIN GROUP (ORDER BY p.pnl * r.scale)                                     AS own_var_95,
            regr_slope(p.pnl * r.scale, r.pnl) * (SELECT var_95 FROM again)                                    AS part_var_95,
            -avg(p.pnl * r.scale) FILTER (WHERE r.worst_no <= (SELECT count(*) * 25 / 1000 FROM numbered))     AS part_es_975
     FROM pnl p JOIN rescaled r USING (trade_date)
     GROUP BY p.holding
+),
+-- The VaR of each holding alone: the same rule, but with the holding's own sizes. EWMA is written as one sum here,
+-- in which a day counts 0.94 times as much with every day that passes.
+own_size AS (
+    SELECT holding, day_no, pnl, power(0.94::float8, day_no - 1)
+           * (avg(pnl * pnl) FILTER (WHERE day_no <= 75) OVER (PARTITION BY holding)
+              + 0.06 * coalesce(sum(pnl * pnl / power(0.94::float8, day_no)) OVER (PARTITION BY holding ORDER BY day_no
+                                                                                  ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS variance
+    FROM (SELECT p.holding, n.day_no, p.pnl::float8 AS pnl FROM pnl p JOIN numbered n USING (trade_date)) AS one
+),
+own_again AS (
+    SELECT holding, -percentile_cont(0.05) WITHIN GROUP (ORDER BY pnl / sqrt(variance))
+                    * sqrt(max(0.94 * variance + 0.06 * pnl * pnl) FILTER (WHERE day_no = (SELECT max(day_no) FROM numbered)))     AS own_var_95
+    FROM own_size
+    GROUP BY holding
 ),
 saved AS (
     SELECT CASE WHEN enough THEN (SELECT count(*) FROM numbered n
@@ -152,7 +166,7 @@ saved AS (
                                    WHERE coalesce(greatest(abs(v.var_95 - a.var_95), abs(v.var_99 - a.var_99),
                                                            abs(v.es_975 - a.es_975)) > 1, TRUE))
                 ELSE 0 END                                                                                   AS differs,
-           CASE WHEN enough THEN (SELECT count(*) FROM parts_again g
+           CASE WHEN enough THEN (SELECT count(*) FROM (parts_again JOIN own_again USING (holding)) g
                                    FULL JOIN var_driver d USING (holding)
                                    WHERE coalesce(greatest(abs(d.own_var_95 - g.own_var_95), abs(d.part_var_95 - g.part_var_95),
                                                            abs(d.part_es_975 - g.part_es_975)) > 1, TRUE)

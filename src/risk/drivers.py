@@ -19,16 +19,21 @@ import pandas as pd
 
 from src.db import get_engine
 from src.risk.history import LAKH, daily_table, read_history
-from src.risk.var import RECENT_DAYS, historical_es, historical_var
+from src.risk.var import RECENT_DAYS, historical_es, historical_var, rescale_to_today
 from src.risk.volatility import ewma_sizes
 
 
 # ---------- which holdings ----------
 
+def own_var(pnl: pd.Series) -> float:
+    """Return the main 95% VaR of one holding alone. So it is rescaled with its own sizes: one share can be calm in a wild market."""
+    return historical_var(rescale_to_today(pnl, ewma_sizes(pnl)), 0.95)
+
+
 def component_table(by_holding: pd.DataFrame) -> pd.DataFrame:
     """Share the main VaR and ES out over the holdings (one column each, one row per day). Largest part first."""
     sizes = ewma_sizes(by_holding.sum(axis=1))
-    # Every holding is rescaled with the portfolio's sizes, so a day's holdings still add up to its total.
+    # For the parts, every holding is rescaled with the portfolio's sizes, so a day's holdings still add up to its total.
     rescaled = by_holding.mul(sizes[-1] / sizes[:-1], axis=0)
     total = rescaled.sum(axis=1)
 
@@ -37,7 +42,7 @@ def component_table(by_holding: pd.DataFrame) -> pd.DataFrame:
     share_of_moves = rescaled.apply(lambda holding: holding.cov(total)) / total.var()
     worst_days = total.nsmallest(max(1, int(len(total) * (1 - 0.975)))).index
     return pd.DataFrame({
-        "own VaR": rescaled.apply(historical_var, confidence=0.95),
+        "own VaR": by_holding.apply(own_var),
         "part of VaR": share_of_moves * historical_var(total, 0.95),
         "part of ES": -rescaled.loc[worst_days].mean(),
     }).sort_values("part of VaR", ascending=False)

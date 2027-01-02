@@ -17,6 +17,7 @@ same expiry date and other strikes:
   a day passes      The same the other way round: with less time left, the possible moves get smaller. They grow with the
                     square root of the time (four times the days, twice the move).
 Only strikes that traded enough are read (TRUSTED_PRICE below). Of the others, NSE's prices can contradict each other.
+On some days no strike below ours traded enough. Then the line through the two lowest strikes is drawn a little further down.
 
 Checked on 680 past days with heavily traded puts: NIFTY's move, the time and the change in volatility, put through
 put_price, explain 99% of what the put really did.
@@ -44,6 +45,10 @@ HEDGES = ["future", "put"]
 # d is dim_instrument, f is fact_fno_daily. sql/19_stress_checks.sql has the same rule.
 TRUSTED_PRICE = "mod(d.strike_price, 100) = 0 AND f.volume >= 100 AND f.settle_price = f.close_price AND f.settle_price > 0"
 
+# How far below the lowest strike the line may be drawn, as a share of NIFTY. A rise of 1% needs at most half of it.
+# Tried on 1,198 past days, with all strikes below ours hidden: what a rise of 1% costs the put is then typically 3% too much.
+LOWER = 0.02
+
 
 class Put(NamedTuple):
     units: int
@@ -55,6 +60,16 @@ class Put(NamedTuple):
 
 
 # ---------- how each position reacts ----------
+
+def add_lower_strike(listed: pd.Series, future: float) -> pd.Series:
+    """Return the price list with one more strike below the lowest one, on the line through the two lowest (see put_price)."""
+    if len(listed) < 2:
+        return listed
+    (lowest, second), (price, second_price) = listed.index[:2], listed.iloc[:2]
+    further = LOWER * future
+    lower_price = price * (price / second_price) ** (further / (second - lowest))
+    return pd.concat([pd.Series([lower_price], index=[lowest - further]), listed])
+
 
 def put_price(put: Put, nifty_move: float = 0, stretch: float = 1) -> float:
     """Return the put's price after NIFTY moved, and after all its possible moves got `stretch` times as big."""
@@ -124,7 +139,7 @@ def read_put(cursor) -> Put:
           AND (d.strike_price = %s OR {TRUSTED_PRICE})
         ORDER BY d.strike_price""", (expiry_date, strike))
     listed = pd.Series({float(k): float(price) for k, price in cursor.fetchall()})
-    return Put(units, float(strike), expiry_date, days_left, float(future), listed)
+    return Put(units, float(strike), expiry_date, days_left, float(future), add_lower_strike(listed, float(future)))
 
 
 def read_moves(cursor) -> tuple[pd.DataFrame, pd.Series]:

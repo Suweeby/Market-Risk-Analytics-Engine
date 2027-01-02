@@ -294,6 +294,17 @@ def test_it_is_right_in_a_market_where_the_answer_is_known(nifty_move, stretch):
     assert greeks.put_price(put, nifty_move, stretch) == pytest.approx(right, rel=0.003)
 
 
+@pytest.mark.parametrize("nifty_move, stretch", [(0.01, 1), (0, (31 / 32) ** 0.5)], ids=["NIFTY rises", "a day passes"])
+def test_our_strike_can_be_the_lowest_one_in_the_list(nifty_move, stretch):
+    """The same market, but no put below ours traded. The change in price must still be about right."""
+    listed = pd.Series({float(k): average_payout(k, 10_000, 0.04) for k in range(9_400, 12_100, 50)})
+    put = put_with(greeks.add_lower_strike(listed, 10_000), strike=9_400)
+    right = average_payout(9_400, 10_000 * (1 + nifty_move), 0.04 * stretch) - listed[9_400]
+    assert greeks.put_price(put, nifty_move, stretch) - greeks.put_price(put) == pytest.approx(right, rel=0.1)
+    with pytest.raises(ValueError, match="too big to read off"):
+        greeks.put_price(put, 0.03)                             # but only for a small change
+
+
 def test_beta_is_the_average_move_per_move_of_nifty():
     nifty = pd.Series([0.01, -0.02, 0.03, 0.0])
     moves = pd.DataFrame({"TWICE": 2 * nifty + 0.001, "AGAINST": -0.5 * nifty, "AWAY": [0.015, -0.03, None, 0.0]})     # AWAY has no move on day 3
@@ -330,7 +341,8 @@ def test_the_put_and_the_moves_are_read_from_the_database(full_year):           
     full_year.execute("UPDATE fact_fno_daily SET volume = 5 WHERE instrument_id = (SELECT instrument_id FROM portfolio_position WHERE kind = 'put')")
     put = greeks.read_put(full_year)
     assert (put.strike, put.expiry_date, put.days_left, put.future) == (19_000, end, 60, 20_900)
-    assert put.listed.index.tolist() == [18_000, 19_000, 21_000]                # prices to trust, and always our own put: it is what we paid
+    assert put.listed.index.tolist() == [18_000 - 418, 18_000, 19_000, 21_000]  # prices to trust, and always our own put: it is what we paid
+    assert put.listed.iloc[0] == pytest.approx(40 * (40 / put.listed[19_000]) ** 0.418)     # 2% of NIFTY lower, on the line through the two lowest
     full_year.execute("SELECT quantity, price FROM portfolio_position WHERE kind = 'put'")
     units, price = full_year.fetchone()
     assert (put.units, greeks.put_price(put)) == (units, pytest.approx(float(price)))
@@ -796,21 +808,37 @@ def test_a_wrong_price_of_a_put_that_hardly_traded_is_a_known_limit(saved):
     assert (result[11], result[12]) == ((0, "PASS"), (2, "KNOWN"))
 
 
+def save_again(cursor, folder: Path) -> dict[str, pd.DataFrame]:
+    tables = save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, folder))
+    save.replace_tables(cursor, tables)
+    return tables
+
+
+def test_a_day_without_a_traded_put_below_ours(saved, tmp_path):
+    """24 February 2022, 20 January, 9 March and 13 March 2026: nothing to read for a rise of 1%, so the program stopped."""
+    cursor, tables = saved
+    right = tables["greek_exposure"].set_index("holding").loc["NIFTY PUT"]
+    cursor.execute("""UPDATE fact_fno_daily SET volume = 99 WHERE trade_date = (SELECT max(as_of) FROM portfolio_position) AND instrument_id IN (
+                      SELECT instrument_id FROM dim_instrument WHERE option_type = 'PE' AND strike_price < (
+                          SELECT strike_price FROM portfolio_position JOIN dim_instrument USING (instrument_id) WHERE kind = 'put'))""")
+    assert cursor.rowcount > 0
+    now = save_again(cursor, tmp_path)["greek_exposure"].set_index("holding").loc["NIFTY PUT"]
+    for greek in ("delta", "theta"):
+        assert now[greek] == pytest.approx(right[greek], rel=0.1)
+    assert now.vega == right.vega                                                   # read from strikes above ours
+    assert "FAIL" not in {result for _, result in stress_verdicts(cursor).values()}         # file 19 reads its own price list
+
+
 @pytest.mark.parametrize("damage", ["volume = 99", "close_price = settle_price - 150"], ids=["hardly traded", "not the last trade"])
 def test_a_strike_whose_price_cant_be_trusted_changes_nothing(saved, tmp_path, damage):
     """On 24 December 2026 NSE listed the 26,600 put, with 47 lots, 155 points above the 26,500 one. At most 100 is possible."""
     cursor, _ = saved
     strike = "instrument_id IN (SELECT instrument_id FROM dim_instrument WHERE strike_price = 21000 AND option_type = 'PE')"     # read after a 10% fall
 
-    def save_again() -> dict[str, pd.DataFrame]:
-        tables = save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, tmp_path))
-        save.replace_tables(cursor, tables)
-        return tables
-
     cursor.execute(f"UPDATE fact_fno_daily SET {damage}, settle_price = settle_price + 150 WHERE {strike}")
-    with_wrong_price, verdicts = save_again(), stress_verdicts(cursor)
+    with_wrong_price, verdicts = save_again(cursor, tmp_path), stress_verdicts(cursor)
     cursor.execute(f"DELETE FROM fact_fno_daily WHERE {strike}")
-    for name, without_it in save_again().items():
+    for name, without_it in save_again(cursor, tmp_path).items():
         pd.testing.assert_frame_equal(with_wrong_price[name], without_it)
     assert verdicts == stress_verdicts(cursor)                                      # file 19 reads its own price list
     assert "FAIL" not in {result for _, result in verdicts.values()}

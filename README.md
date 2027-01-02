@@ -59,8 +59,8 @@ further fall. With 40 lots they win back all of it, so the loss stops growing:
 
 | NIFTY falls in one day by | Loss with today's hedges | Loss with 40 lots of the put |
 |---|---|---|
-| 10% | ₹49.0 lakh | ₹34.2 lakh |
-| 15% | ₹65.2 lakh | ₹34.8 lakh |
+| 10% | ₹49.9 lakh | ₹36.0 lakh |
+| 15% | ₹65.8 lakh | ₹35.9 lakh |
 | 20% | ₹80.7 lakh | ₹33.8 lakh |
 
 `python -m src.memo.hedges` compares fewer and more hedges. `python -m src.memo.write` fills in every number from the saved results. It writes
@@ -144,7 +144,7 @@ days, and `python -m src.stress.shocks` through 8 made-up shocks. In lakh rupees
 | 23 March 2020, Covid lockdown | −64.10 | −107.49 |
 | 24 October 2008, financial crisis | −39.26 | −88.52 |
 | 4 June 2024, election result | −27.70 | −46.17 |
-| NIFTY falls 10% | −49.01 | −80.22 |
+| NIFTY falls 10% | −49.90 | −80.22 |
 | NIFTY falls 20% | −80.67 | −160.45 |
 | Bank shares fall 15% | −22.70 | −34.50 |
 | Gold falls 10%, which nothing here hedges | −10.00 | −10.00 |
@@ -155,7 +155,8 @@ volatility rises by a tenth, and loses ₹2,361 with every calendar day.
 `python -m src.stress.attribution` shows why a day was a gain or a loss: NIFTY, the shares' own moves, time, volatility, and what is left
 unexplained. Over 1,257 days NIFTY caused 88% of the ups and downs.
 
-There is no option formula such as Black-Scholes in this project. The put's reaction is read from NSE's own prices for puts with other strikes.
+There is no option formula such as Black-Scholes in this project. The put's reaction is read from NSE's own prices for puts with other strikes,
+if at least 100 lots traded and the price is that of the last trade.
 
 Know the limits:
 

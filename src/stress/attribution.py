@@ -131,7 +131,7 @@ def read_used_puts(cursor) -> list[UsedPut]:
 
 
 def read_markets(cursor) -> dict[date, Market]:
-    """Return NIFTY's futures, and the monthly puts and pairs, for every day. Only options that traded, at multiples of 100."""
+    """Return NIFTY's futures, and the monthly puts and pairs, for every day. Only options with a price to trust (greeks.py)."""
     cursor.execute("""
         SELECT f.trade_date, d.expiry_date, f.settle_price::float
         FROM dim_instrument d
@@ -139,14 +139,13 @@ def read_markets(cursor) -> dict[date, Market]:
         WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'FUTIDX' AND f.settle_price > 0 AND d.expiry_date > f.trade_date""")
     futures = pd.DataFrame(cursor.fetchall(), columns=["trade_date", "expiry_date", "future"])
     # Monthly options are the ones that expire together with a future (11_nifty_put.sql). 75 days reach next month's.
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT f.trade_date, d.expiry_date, d.option_type, d.strike_price::float, f.settle_price::float
         FROM dim_instrument d
         JOIN fact_fno_daily f USING (instrument_id)
-        WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'OPTIDX' AND d.strike_price % 100 = 0
+        WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'OPTIDX' AND {greeks.TRUSTED_PRICE}
           AND d.expiry_date IN (SELECT expiry_date FROM dim_instrument WHERE symbol = 'NIFTY' AND instrument_type = 'FUTIDX')
           AND d.expiry_date > f.trade_date AND d.expiry_date <= f.trade_date + 75
-          AND f.volume > 0 AND f.settle_price > 0
         ORDER BY d.strike_price""")
     return build_markets(futures, pd.DataFrame(cursor.fetchall(), columns=["trade_date", "expiry_date", "side", "strike", "price"]))
 

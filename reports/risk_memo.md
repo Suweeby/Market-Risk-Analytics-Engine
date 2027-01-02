@@ -8,7 +8,7 @@
 
 **Buy 20 more lots of the NIFTY put we hold** (strike 24,000, ends 25 January 2027), 40 in total. They cost ₹0.50 lakh for 32 days, and that is the most they can lose.
 
-Once NIFTY is below the strike, today's hedges win back only 62% of every further fall. With 40 lots they win back all of it. A fall of 10%, 15% or 20% in one day would then cost about ₹35 lakh each (3.5% of the money). Today a 20% fall would cost ₹81 lakh.
+Once NIFTY is below the strike, today's hedges win back only 62% of every further fall. With 40 lots they win back all of it. A fall of 10%, 15% or 20% in one day would then cost about ₹36 lakh at most (3.6% of the money). Today a 20% fall would cost ₹81 lakh.
 
 ## How much can we lose, and why?
 
@@ -29,10 +29,10 @@ In ₹ lakh. The first four columns are losses, the last one is a gain. The reco
 | Lots (futures, puts) | 95% VaR | Worst real crash | NIFTY −10% | NIFTY −20% | Left of a 5% rise |
 |---|--:|--:|--:|--:|--:|
 | None (0, 0) | 11.6 | 107.5 | 80.2 | 160.4 | 40.1 |
-| Today (10, 20) | 9.3 | 64.1 | 49.0 | 80.7 | 31.4 |
-| Twice the future (20, 20) | 7.4 | 42.6 | 32.6 | 47.8 | 23.2 |
-| **Twice the put (10, 40)** | **8.8** | **42.2** | **34.2** | **33.8** | **30.9** |
-| Twice both (20, 40) | 6.9 | 20.7 | 17.8 | 0.9 | 22.7 |
+| Today (10, 20) | 9.3 | 64.1 | 49.9 | 80.7 | 31.4 |
+| Twice the future (20, 20) | 7.4 | 42.6 | 33.5 | 47.8 | 23.2 |
+| **Twice the put (10, 40)** | **8.8** | **42.2** | **36.0** | **33.8** | **30.9** |
+| Twice both (20, 40) | 6.9 | 20.7 | 19.6 | 0.9 | 22.7 |
 
 **Why not sell more futures?** They calm ordinary days more, but give away ₹8 lakh of a 5% rise, and a 20% fall still costs ₹48 lakh. Also, 20 lots need a deposit of about ₹33 to 39 lakh ([a broker's estimate](https://aliceblueonline.com/blog/fo-margin-requirements-india-2026)), and our cash is ₹50 lakh.
 

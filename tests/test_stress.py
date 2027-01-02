@@ -319,16 +319,18 @@ def test_the_put_and_the_moves_are_read_from_the_database(full_year):           
     end = date(2025, 2, 25)                         # the last day of the put we hold (strike 19,000)
     full_year.execute("UPDATE fact_fno_daily SET settle_price = 20900 WHERE trade_date = %s AND instrument_id = "
                       "(SELECT instrument_id FROM dim_instrument WHERE instrument_type = 'FUTIDX' AND expiry_date = %s)", (LAST_DAY, end))
-    for expiry, strike, side, price, traded in [(end, 18_000, "PE", 40, 5), (end, 21_000, "PE", 700, 5),
-                                                (end, 18_050, "PE", 1, 5), (end, 18_500, "PE", 1, 0), (end, 18_600, "CE", 1, 5),
-                                                (date(2025, 1, 28), 18_700, "PE", 1, 5)]:
+    for expiry, strike, side, price, close, traded in [
+            (end, 18_000, "PE", 40, 40, 100), (end, 21_000, "PE", 700, 700, 100),
+            (end, 18_050, "PE", 1, 1, 100), (end, 18_500, "PE", 1, 1, 0), (end, 18_600, "CE", 1, 1, 100), (date(2025, 1, 28), 18_700, "PE", 1, 1, 100),
+            (end, 20_000, "PE", 900, 900, 99), (end, 20_500, "PE", 900, 650, 500)]:         # hardly traded, and not the price of the last trade
         full_year.execute("INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type) "
                           "VALUES ('NIFTY', 'OPTIDX', %s, %s, %s) RETURNING instrument_id", (expiry, strike, side))
-        full_year.execute("INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume) VALUES (%s, %s, %s, %s)",
-                          (LAST_DAY, full_year.fetchone()[0], price, traded))
+        full_year.execute("INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, close_price, volume) VALUES (%s, %s, %s, %s, %s)",
+                          (LAST_DAY, full_year.fetchone()[0], price, close, traded))
+    full_year.execute("UPDATE fact_fno_daily SET volume = 5 WHERE instrument_id = (SELECT instrument_id FROM portfolio_position WHERE kind = 'put')")
     put = greeks.read_put(full_year)
     assert (put.strike, put.expiry_date, put.days_left, put.future) == (19_000, end, 60, 20_900)
-    assert put.listed.index.tolist() == [18_000, 19_000, 21_000]                # traded puts of our expiry date, at multiples of 100
+    assert put.listed.index.tolist() == [18_000, 19_000, 21_000]                # prices to trust, and always our own put: it is what we paid
     full_year.execute("SELECT quantity, price FROM portfolio_position WHERE kind = 'put'")
     units, price = full_year.fetchone()
     assert (put.units, greeks.put_price(put)) == (units, pytest.approx(float(price)))
@@ -584,18 +586,17 @@ def test_the_prices_are_sorted_by_day_and_month():
 
 
 def test_the_put_behind_each_day_is_read_from_the_database(full_year):              # noqa: F811
-    # More monthly options: 19,500 never trades, and NSE's price for 19,050 can't be trusted. And puts that expire two weeks earlier.
+    # More monthly options: 19,500 never trades, 20,500 hardly, and NSE's price for 19,050 can't be trusted. And puts that expire two weeks earlier.
     full_year.execute("""
         INSERT INTO dim_instrument (symbol, instrument_type, expiry_date, strike_price, option_type)
         SELECT 'NIFTY', 'OPTIDX', expiry_date - days, strike, side
-        FROM dim_instrument, (VALUES (0, 20000, 'PE'), (0, 20000, 'CE'), (0, 19500, 'PE'), (0, 19050, 'PE'), (14, 19100, 'PE')) AS more (days, strike, side)
+        FROM dim_instrument, (VALUES (0, 20000, 'PE'), (0, 20000, 'CE'), (0, 19500, 'PE'), (0, 20500, 'PE'), (0, 19050, 'PE'), (14, 19100, 'PE')) AS more (days, strike, side)
         WHERE instrument_type = 'FUTIDX';
-        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume)
-        SELECT DISTINCT f.trade_date, d.instrument_id,
-               CASE WHEN d.strike_price = 19100 THEN 80 + extract(day FROM f.trade_date) WHEN d.option_type = 'CE' THEN 520 ELSE 500 END,
-               CASE d.strike_price WHEN 19500 THEN 0 ELSE 5 END
+        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, close_price, volume)
+        SELECT DISTINCT f.trade_date, d.instrument_id, price, price, CASE d.strike_price WHEN 19500 THEN 0 WHEN 20500 THEN 99 ELSE 100 END
         FROM (SELECT DISTINCT trade_date FROM fact_fno_daily) f
-        JOIN dim_instrument d ON d.instrument_type = 'OPTIDX' AND d.expiry_date BETWEEN f.trade_date AND f.trade_date + 90
+        JOIN dim_instrument d ON d.instrument_type = 'OPTIDX' AND d.expiry_date BETWEEN f.trade_date AND f.trade_date + 90,
+             LATERAL (SELECT CASE WHEN d.strike_price = 19100 THEN 80 + extract(day FROM f.trade_date) WHEN d.option_type = 'CE' THEN 520 ELSE 500 END AS price) AS p
         WHERE NOT EXISTS (SELECT FROM fact_fno_daily old WHERE old.instrument_id = d.instrument_id);
         ANALYZE dim_instrument, fact_fno_daily""")
     full_year.execute("SELECT trade_date, daily_move::float, is_similar FROM v_similar_put WHERE daily_move IS NOT NULL")
@@ -692,8 +693,8 @@ def saved(full_year, tmp_path):                                                 
         price = average_payout(strike, future, 0.008 * (1 + 0.1 * np.sin(5 * up)) * (days_left + 0.5) ** 0.5) + (future - strike if side == "CE" else 0)
         rows.append((day, instrument, round(float(max(price, 0.05)), 2), 500))
     cursor.execute("DELETE FROM fact_fno_daily WHERE instrument_id IN (SELECT instrument_id FROM dim_instrument WHERE instrument_type = 'OPTIDX')")
-    execute_values(cursor, "INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume, lot_size) VALUES %s",
-                   [(*row, 65) for row in rows], page_size=5000)
+    execute_values(cursor, "INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, close_price, volume, lot_size) VALUES %s",
+                   [(day, instrument, price, price, lots, 65) for day, instrument, price, lots in rows], page_size=5000)
     cursor.execute("ANALYZE dim_instrument, fact_eq_daily, fact_fno_daily")
     as_of, quotes = portfolio.read_quotes(cursor, BOOK_PLAN)
     portfolio.replace_table(cursor, portfolio.build_positions(BOOK_PLAN, quotes, as_of))
@@ -793,6 +794,26 @@ def test_a_wrong_price_of_a_put_that_hardly_traded_is_a_known_limit(saved):
     cursor.execute("UPDATE fact_fno_daily SET volume = 99 WHERE trade_date = %s", (day,))           # or on the day itself
     result = stress_verdicts(cursor)
     assert (result[11], result[12]) == ((0, "PASS"), (2, "KNOWN"))
+
+
+@pytest.mark.parametrize("damage", ["volume = 99", "close_price = settle_price - 150"], ids=["hardly traded", "not the last trade"])
+def test_a_strike_whose_price_cant_be_trusted_changes_nothing(saved, tmp_path, damage):
+    """On 24 December 2026 NSE listed the 26,600 put, with 47 lots, 155 points above the 26,500 one. At most 100 is possible."""
+    cursor, _ = saved
+    strike = "instrument_id IN (SELECT instrument_id FROM dim_instrument WHERE strike_price = 21000 AND option_type = 'PE')"     # read after a 10% fall
+
+    def save_again() -> dict[str, pd.DataFrame]:
+        tables = save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, tmp_path))
+        save.replace_tables(cursor, tables)
+        return tables
+
+    cursor.execute(f"UPDATE fact_fno_daily SET {damage}, settle_price = settle_price + 150 WHERE {strike}")
+    with_wrong_price, verdicts = save_again(), stress_verdicts(cursor)
+    cursor.execute(f"DELETE FROM fact_fno_daily WHERE {strike}")
+    for name, without_it in save_again().items():
+        pd.testing.assert_frame_equal(with_wrong_price[name], without_it)
+    assert verdicts == stress_verdicts(cursor)                                      # file 19 reads its own price list
+    assert "FAIL" not in {result for _, result in verdicts.values()}
 
 
 def test_empty_tables_are_noticed(full_year):                                       # noqa: F811

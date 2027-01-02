@@ -16,6 +16,7 @@ same expiry date and other strikes:
                     1,313 is today. So our put costs what the put 1,313 points away costs, times 1.1 (it also pays a tenth more).
   a day passes      The same the other way round: with less time left, the possible moves get smaller. They grow with the
                     square root of the time (four times the days, twice the move).
+Only strikes that traded enough are read (TRUSTED_PRICE below). Of the others, NSE's prices can contradict each other.
 
 Checked on 680 past days with heavily traded puts: NIFTY's move, the time and the change in volatility, put through
 put_price, explain 99% of what the put really did.
@@ -37,6 +38,11 @@ from src.db import get_engine
 SMALL_MOVE = 0.01           # NIFTY moves by 1%
 MORE_VOLATILE = 1.1         # every possible move of NIFTY gets a tenth bigger
 HEDGES = ["future", "put"]
+
+# NSE also estimates prices of options that hardly traded, and those can be wrong: on 24 December 2026 the 26,600 put (47 lots) was listed
+# 155 points above the 26,500 one, when 100 is the most that is possible. So: at least 100 lots, and NSE's price is the price of the last trade.
+# d is dim_instrument, f is fact_fno_daily. sql/19_stress_checks.sql has the same rule.
+TRUSTED_PRICE = "mod(d.strike_price, 100) = 0 AND f.volume >= 100 AND f.settle_price = f.close_price AND f.settle_price > 0"
 
 
 class Put(NamedTuple):
@@ -108,15 +114,15 @@ def read_put(cursor) -> Put:
         JOIN fact_fno_daily f ON f.instrument_id = i.instrument_id AND f.trade_date = p.as_of
         WHERE p.kind = 'put'""")
     units, strike, expiry_date, days_left, future = cursor.fetchone()
-    # The same rule as v_nifty_put: NSE's price is only reliable for puts that traded, at strikes that are a multiple of 100.
-    cursor.execute("""
+    # Our own strike always counts: its price is what the portfolio paid.
+    cursor.execute(f"""
         SELECT d.strike_price, f.settle_price
         FROM dim_instrument d
         JOIN fact_fno_daily f USING (instrument_id)
         WHERE d.symbol = 'NIFTY' AND d.instrument_type = 'OPTIDX' AND d.option_type = 'PE' AND d.expiry_date = %s
           AND f.trade_date = (SELECT as_of FROM portfolio_position WHERE kind = 'put')
-          AND d.strike_price %% 100 = 0 AND f.volume > 0 AND f.settle_price > 0
-        ORDER BY d.strike_price""", (expiry_date,))
+          AND (d.strike_price = %s OR {TRUSTED_PRICE})
+        ORDER BY d.strike_price""", (expiry_date, strike))
     listed = pd.Series({float(k): float(price) for k, price in cursor.fetchall()})
     return Put(units, float(strike), expiry_date, days_left, float(future), listed)
 

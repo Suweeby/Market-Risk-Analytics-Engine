@@ -8,7 +8,7 @@
 
 **Buy {extra_lots} more lots of the NIFTY put we hold** (strike {strike:,.0f}, ends {put_end}), {new_lots} in total. They cost ₹{put_cost:.2f} lakh for {put_days} days, and that is the most they can lose.
 
-Once NIFTY is below the strike, today's hedges win back only {covered_now:.0%} of every further fall. With {new_lots} lots they win back all of it. A fall of 10%, 15% or 20% in one day would then cost about ₹{flat:.0f} lakh each ({flat_share:.1%} of the money). Today a 20% fall would cost ₹{now_20:.0f} lakh.
+Once NIFTY is below the strike, today's hedges win back only {covered_now:.0%} of every further fall. With {new_lots} lots they win back all of it. A fall of 10%, 15% or 20% in one day would then cost about ₹{flat:.0f} lakh at most ({flat_share:.1%} of the money). Today a 20% fall would cost ₹{now_20:.0f} lakh.
 
 ## How much can we lose, and why?
 

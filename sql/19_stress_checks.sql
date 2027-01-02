@@ -72,13 +72,14 @@ our_put AS MATERIALIZED (
     JOIN fact_fno_daily f ON f.instrument_id = i.instrument_id AND f.trade_date = p.as_of
     WHERE p.kind = 'put'
 ),
-price_list AS MATERIALIZED (        -- each listed strike with the next one, to draw a line between them
+price_list AS MATERIALIZED (        -- each strike whose price can be trusted (TRUSTED_PRICE in src/stress/greeks.py) with the next one, to draw a line between them
     SELECT d.strike_price::float8 AS strike, f.settle_price::float8 AS price,
            lead(d.strike_price::float8) OVER by_strike AS next_strike, lead(f.settle_price::float8) OVER by_strike AS next_price
     FROM our_put o
     JOIN dim_instrument d ON d.symbol = 'NIFTY' AND d.instrument_type = 'OPTIDX' AND d.option_type = 'PE' AND d.expiry_date = o.expiry_date
     JOIN fact_fno_daily f ON f.instrument_id = d.instrument_id AND f.trade_date = o.as_of
-    WHERE d.strike_price % 100 = 0 AND f.volume > 0 AND f.settle_price > 0
+    WHERE d.strike_price = o.strike
+       OR d.strike_price % 100 = 0 AND f.volume >= 100 AND f.settle_price = f.close_price AND f.settle_price > 0
     WINDOW by_strike AS (ORDER BY d.strike_price)
 ),
 changes AS (

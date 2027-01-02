@@ -707,9 +707,10 @@ def full_year(cursor):
         INSERT INTO fact_eq_daily (trade_date, instrument_id, close_price)
         SELECT trade_date, instrument_id, CASE symbol WHEN 'ABC' THEN 500 + 6 * up ELSE 60 + 0.3 * cos(100 * up) END
         FROM wave CROSS JOIN dim_instrument WHERE instrument_type = 'EQ';
-        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, volume, lot_size)
-        SELECT trade_date, instrument_id, CASE instrument_type WHEN 'FUTIDX' THEN 20000 + 150 * up ELSE 100 - 30 * up END, 500, 65
-        FROM wave JOIN dim_instrument ON expiry_date BETWEEN trade_date AND trade_date + 90;
+        INSERT INTO fact_fno_daily (trade_date, instrument_id, settle_price, close_price, volume, lot_size)
+        SELECT trade_date, instrument_id, price, price, 500, 65
+        FROM wave JOIN dim_instrument ON expiry_date BETWEEN trade_date AND trade_date + 90,
+             LATERAL (SELECT CASE instrument_type WHEN 'FUTIDX' THEN 20000 + 150 * up ELSE 100 - 30 * up END AS price) AS p;
 
         ANALYZE dim_date, dim_instrument, fact_eq_daily, fact_fno_daily""")      # the loader does this too; without it the views crawl
     as_of, quotes = portfolio.read_quotes(cursor, PLAN)

@@ -5,12 +5,15 @@ The words are in template.md, next to this file. Every number in them comes from
 Words can go out of date too. "Today's hedges win back only 62%" is an argument for more puts, "only 98%" would not be.
 check_words lists what the text claims, and the program stops when a claim is no longer true.
 
-Run from the project root, after the four --load commands in the README (a few seconds, changes nothing in the database):
+Run from the project root, after the four --load commands in the README (about 20 seconds, changes nothing in the database):
     python -m src.memo.write        (writes reports/risk_memo.md)
 """
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
+from src.backtest import report
 from src.db import get_engine
 from src.memo import hedges
 from src.risk.history import LAKH
@@ -27,6 +30,23 @@ def long_date(day: date) -> str:
     return f"{day.day} {day:%B %Y}"
 
 
+def check_backtest(results: hedges.Results, cursor) -> None:
+    """Stop if the saved backtest isn't the one that the saved VaR and the portfolio's profits give."""
+    cursor.execute("SELECT as_of, method, is_main, var_95::float, var_99::float, es_975::float FROM daily_var WHERE is_main ORDER BY as_of")
+    days = pd.DataFrame(cursor.fetchall(), columns=["as_of", "method", "is_main", "var_95", "var_99", "es_975"]).set_index("as_of")
+    profit = results.days.sum(axis=1)
+    days["pnl"], days["trade_date"] = profit.shift(-1), pd.Series(profit.index, profit.index).shift(-1)     # a VaR is about the next trading day
+    days = days.dropna(subset="pnl")
+    days["past_var_95"], days["past_var_99"] = days.pnl < -days.var_95, days.pnl < -days.var_99
+    right = report.results(days).iloc[0]
+
+    cursor.execute(f"SELECT {', '.join(right.index)} FROM backtest_result WHERE is_main")
+    saved = dict(zip(right.index, cursor.fetchone()))
+    # The table keeps 4 to 6 decimals, so numbers may differ a little.
+    if any(saved[name] != value and not (isinstance(value, float) and abs(float(saved[name]) - value) < 0.0001) for name, value in right.items()):
+        raise SystemExit("The backtest was saved for another portfolio, or for an older VaR. Run  python -m src.backtest.report --load  first.")
+
+
 def read_facts(cursor) -> dict:
     """Return every number and name in the memo. Amounts are in lakh rupees."""
     def one(query: str, *values) -> tuple:
@@ -39,6 +59,7 @@ def read_facts(cursor) -> dict:
     last_day, *backtest = one("SELECT last_day, days, exceptions_95, number_95, grouping_95, light_exceptions, light FROM backtest_result WHERE is_main") or [None]
     if last_day != results.as_of:
         raise SystemExit(f"The backtest ends on {last_day}, but the portfolio is of {results.as_of}. Run  python -m src.backtest.report --load  first.")
+    check_backtest(results, cursor)
 
     table = table / LAKH
     now, puts, futures = table.loc["Now"], table.loc["Twice the put"], table.loc["Twice the future"]

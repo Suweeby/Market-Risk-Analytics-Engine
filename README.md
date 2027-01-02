@@ -66,6 +66,7 @@ further fall. With 40 lots they win back all of it, so the loss stops growing:
 
 `python -m src.memo.hedges` compares fewer and more hedges. `python -m src.memo.write` fills in every number from the saved results. It writes
 nothing when new numbers no longer support the words, and says which claim is no longer true. The words are in `src/memo/template.md`.
+Both stop when a saved result belongs to another day or another portfolio, which happens when one of the `--load` commands above was forgotten.
 
 The memo is dated by its prices, 24 December 2026, and the limits below apply to it too.
 

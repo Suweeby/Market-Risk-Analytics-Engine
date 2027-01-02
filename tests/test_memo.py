@@ -4,16 +4,21 @@ Run from the project root:  python -m pytest tests/test_memo.py
 """
 import re
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from src.backtest import report
 from src.memo import hedges, write
 from src.memo.hedges import Plan, Results
-from src.risk import var, volatility
+from src.risk import portfolio, var, volatility
+from src.stress import save
 from test_analytics import create_views
+from test_risk import full_year, save_var                                     # noqa: F401  (a fixture: a saved portfolio and VaR)
+from test_stress import BOOK_PLAN, CRASH, IN_DATABASE, dl, saved as saved_by_the_real_code     # noqa: F401  (a fixture: the stress results too)
 
 NAMES = ["ABC", "GOLDBEES", "NIFTY FUT", "NIFTY PUT"]
 KINDS = pd.Series(["share", "gold", "future", "put"], NAMES)
@@ -116,6 +121,9 @@ def saved(cursor):
     # A second cause for the same day and holding: the two must be added up.
     cursor.execute("INSERT INTO pnl_attribution VALUES (%s, 'ABC', 'own', 100)", (as_of,))
     profit.loc[299, "ABC"] += 100
+    # Stands in for the replay, because these made-up days have no prices.
+    cursor.execute("CREATE TABLE v_position_pnl AS SELECT trade_date, holding, 'x' AS kind, 'x' AS sector, sum(pnl) AS pnl, NULL::boolean AS is_similar "
+                   "FROM pnl_attribution GROUP BY trade_date, holding")
     total = profit.sum(axis=1)
     row = var.historical_row(var.rescale_to_today(total, volatility.ewma_sizes(total)))
     cursor.execute("INSERT INTO daily_var VALUES (%s, 'main', TRUE, %s, %s, %s)", (as_of, *map(float, row.values())))
@@ -145,11 +153,21 @@ def test_results_of_different_days_are_refused(saved, damage, complaint):
         hedges.read_results(saved)
 
 
-def test_results_of_another_portfolio_are_refused(saved):
-    """Same day, but the replay was saved with twice the puts."""
-    saved.execute("UPDATE pnl_attribution SET pnl = pnl - 20 WHERE holding = 'NIFTY PUT'")
+@pytest.mark.parametrize("damage, holding", [
+    ("UPDATE pnl_attribution SET pnl = pnl - 20 WHERE holding = 'NIFTY PUT'", "NIFTY PUT"),                 # saved with more puts
+    ("DELETE FROM pnl_attribution WHERE holding = 'GOLDBEES'", "GOLDBEES"),                                 # bought since
+    ("INSERT INTO pnl_attribution SELECT DISTINCT trade_date, 'OLD', 'own', 0 FROM pnl_attribution", "OLD"),     # sold since
+])
+def test_stress_results_of_another_portfolio_are_refused(saved, damage, holding):
+    saved.execute(damage)
+    with pytest.raises(SystemExit, match=f"another portfolio: {holding} differ"):
+        hedges.read_results(saved)
+
+
+def test_a_var_of_another_portfolio_is_refused(saved):
+    saved.execute("UPDATE daily_var SET var_95 = var_95 + 2")
     results = hedges.read_results(saved)
-    with pytest.raises(SystemExit, match="different portfolios"):
+    with pytest.raises(SystemExit, match="another portfolio"):
         hedges.check_main_var(hedges.compare(results, [Plan("Now", 1, 1)]), saved)
 
 
@@ -175,6 +193,7 @@ def ready(saved):
 
 def test_the_memo_is_filled_from_the_saved_tables(ready, monkeypatch):
     monkeypatch.setattr(write, "check_words", lambda facts: None)       # the made-up portfolio doesn't fit the words
+    monkeypatch.setattr(write, "check_backtest", lambda results, cursor: None)      # its backtest is made up too
     facts = write.read_facts(ready)
     table = hedges.compare(hedges.read_results(ready), hedges.PLANS) / 100_000
     assert facts["new_10"] == table.loc["Twice the put", "NIFTY -10%"]
@@ -198,6 +217,39 @@ def test_numbers_that_fit_the_words_are_accepted():
 def test_numbers_that_contradict_the_words_are_refused(change):
     with pytest.raises(SystemExit, match="template.md"):
         write.check_words(GOOD | change)
+
+
+def test_results_of_the_portfolio_before_a_change_are_refused(saved_by_the_real_code, tmp_path, monkeypatch):     # noqa: F811
+    """The day stays the same and the puts are doubled. Then every --load that is forgotten must stop the memo."""
+    cursor, _ = saved_by_the_real_code
+    create_views(cursor, "16_backtest.sql")
+
+    def load_portfolio(plan):
+        as_of, quotes = portfolio.read_quotes(cursor, plan)
+        portfolio.replace_table(cursor, portfolio.build_positions(plan, quotes, as_of))
+
+    def load_stress():
+        save.replace_tables(cursor, save.work_out(cursor, [CRASH, IN_DATABASE], lambda day, segment: dl.local_path(day, segment, tmp_path)))
+
+    def load_backtest():
+        report.replace_table(cursor, report.read_backtest(cursor))
+
+    save_var(cursor)
+    load_backtest()
+    before = write.read_facts(cursor)                                                       # everything belongs together
+
+    load_portfolio([target._replace(target=Decimal(40)) if target.kind == "put" else target for target in BOOK_PLAN])
+    with pytest.raises(SystemExit, match="portfolio.*backtest.report --load.*stress.save --load"):      # old VaR and old stress results agree
+        write.read_facts(cursor)
+    load_stress()
+    with pytest.raises(SystemExit, match="daily_var --load"):
+        write.read_facts(cursor)
+    save_var(cursor)
+    with pytest.raises(SystemExit, match="another portfolio.*backtest.report --load"):      # the old backtest ends on the same day
+        write.read_facts(cursor)
+    load_backtest()
+    after = write.read_facts(cursor)
+    assert (before["put_lots"], after["put_lots"]) == (20, 40)
 
 
 def test_an_old_backtest_is_refused(ready):

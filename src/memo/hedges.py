@@ -4,14 +4,15 @@ Two hedges are held: NIFTY futures sold, and NIFTY puts bought. Both gain when N
   future   costs nothing to sell, but it takes away part of every rise of NIFTY.
   put      costs its price, and never more. It hardly helps on an ordinary bad day, and a lot in a crash.
 
-Twice the lots gain or lose exactly twice as much, on every past day and in every stress test. So nothing is replayed
-again here: the saved results are read and multiplied. To be sure that they belong together, today's hedges must give
-the main VaR that is saved in daily_var. If not, the program stops.
+Twice the lots gain or lose exactly twice as much, on every past day and in every stress test. So the results of today's
+hedges only have to be multiplied. They come from several tables, each filled by its own command, and a forgotten command
+leaves the results of an older portfolio behind. So the portfolio is replayed once more: the saved daily profits and the
+saved main VaR must be the ones it gives. If not, the program stops.
 
 Know the limits: only the number of lots changes, not the kind of put. The put needs to be bought again when it ends,
 at the price of that day. Trading costs, and the deposit that NSE asks for a sold future, are left out.
 
-Run from the project root (a few seconds, changes nothing):
+Run from the project root (about 20 seconds, changes nothing):
     python -m src.memo.hedges
 """
 from datetime import date
@@ -20,13 +21,13 @@ from typing import NamedTuple
 import pandas as pd
 
 from src.db import get_engine
-from src.risk.history import LAKH
+from src.risk.history import LAKH, daily_table, read_history
 from src.risk.var import historical_row, rescale_to_today
 from src.risk.volatility import ewma_sizes
 
 DAYS_A_YEAR = 250
 RUN_AGAIN = ("Run these again, in this order:  python -m src.risk.portfolio --load,  python -m src.risk.daily_var --load,  "
-             "python -m src.stress.save --load")
+             "python -m src.backtest.report --load,  python -m src.stress.save --load")
 
 
 class Plan(NamedTuple):
@@ -96,7 +97,7 @@ def compare(results: Results, plans: list[Plan]) -> pd.DataFrame:
 # ---------- the database ----------
 
 def read_results(cursor) -> Results:
-    """Read the saved results. Refuses to mix results of different days."""
+    """Read the saved results. Refuses to mix results of different days or different portfolios."""
     def read(query: str) -> pd.DataFrame:
         cursor.execute(query)
         return pd.DataFrame(cursor.fetchall(), columns=[column[0] for column in cursor.description])
@@ -115,11 +116,17 @@ def read_results(cursor) -> Results:
     if old := [f"{table} ({day or 'empty'})" for table, day in cursor.fetchall() if day != as_of]:
         raise SystemExit(f"The portfolio is of {as_of}, but these tables are not: {', '.join(old)}. {RUN_AGAIN}")
 
-    days = read("SELECT trade_date, holding, sum(pnl)::float AS pnl FROM pnl_attribution GROUP BY trade_date, holding")
+    # The day can be right and the portfolio wrong. All three stress tables are saved together, so one of them is enough to check.
+    days = daily_table(read_history(cursor), "holding")
+    saved = read("SELECT trade_date, holding, sum(pnl)::float AS pnl FROM pnl_attribution GROUP BY trade_date, holding")
+    gap = (days - saved.pivot(index="trade_date", columns="holding", values="pnl")).abs()       # empty where only one of the two has a result
+    if other := list(gap.columns[~(gap <= 1).all()]):
+        raise SystemExit(f"The stress results were saved for another portfolio: {', '.join(other)} differ from what is held now. {RUN_AGAIN}")
+
     tests = read("SELECT test, test_no, crash_day, holding, pnl::float AS pnl FROM stress_result ORDER BY test_no")
     lots, value = held.set_index("kind").lots, held.set_index("kind").value
     return Results(as_of, held.kind,
-                   days.pivot(index="trade_date", columns="holding", values="pnl")[held.index],
+                   days[held.index],
                    tests.pivot(index="test", columns="holding", values="pnl")[held.index],
                    list(tests.test[tests.crash_day.notna()].unique()),
                    read("SELECT holding, delta::float AS delta FROM greek_exposure").set_index("holding").delta[held.index],
@@ -128,12 +135,12 @@ def read_results(cursor) -> Results:
 
 
 def check_main_var(table: pd.DataFrame, cursor) -> None:
-    """Stop if today's hedges don't give the main VaR that is saved, which was worked out from the full replay."""
+    """Stop if today's hedges don't give the main VaR that is saved: it was then saved for another portfolio."""
     cursor.execute("SELECT var_95::float FROM daily_var WHERE is_main ORDER BY as_of DESC LIMIT 1")
     saved = cursor.fetchone()[0]
     if abs(table.loc["Now", "95% VaR"] - saved) > 1:
         raise SystemExit(f"Today's hedges give a 95% VaR of Rs {table.loc['Now', '95% VaR']:,.0f}, but Rs {saved:,.0f} is saved. "
-                         f"The saved tables belong to different portfolios. {RUN_AGAIN}")
+                         f"That VaR was saved for another portfolio. {RUN_AGAIN}")
 
 
 # ---------- the report ----------
